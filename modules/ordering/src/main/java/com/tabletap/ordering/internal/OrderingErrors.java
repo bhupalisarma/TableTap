@@ -34,6 +34,14 @@ public final class OrderingErrors {
                 "The session has orders; it closes when its bill is paid");
     }
 
+    public static ApiException waiterCallNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "WAITER_CALL_NOT_FOUND", "Waiter call not found");
+    }
+
+    public static ApiException waiterCallNotOpen() {
+        return new ApiException(HttpStatus.CONFLICT, "WAITER_CALL_NOT_OPEN", "This call was already answered");
+    }
+
     public static ApiException orderNotFound() {
         return new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order not found");
     }

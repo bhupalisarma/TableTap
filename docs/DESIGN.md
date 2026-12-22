@@ -147,3 +147,57 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Why:** the transition commits even if catalog is briefly down, and the release is retried by the bus, with a dead-letter queue in microservices mode, instead of being lost or failing the kitchen's click. Release is idempotent per order, so redelivery and a reject/cancel race can't double-release.
 - **Cost:** stock comes back shortly after the transition rather than within it (the relay delay; not yet measured).
 - **Tested:** reject and cancel both release; a concurrent reject and cancel releases exactly once.
+
+### DR-014: WebSocket authentication on the STOMP CONNECT frame (Phase 4)
+- **Choice:**
+  - The WebSocket handshake at `/ws` is open. The client sends `Authorization: Bearer <access token>` as a header of the STOMP CONNECT frame, which is verified exactly like a REST request.
+  - Every SUBSCRIBE is checked against a fixed set of restaurant-scoped topics, by role:
+    - kitchen: KITCHEN and OWNER;
+    - waiters: WAITER and OWNER;
+    - one table: that table's diners, WAITER and OWNER;
+    - menu: everyone at the restaurant.
+  - A diner must also still hold the table's current QR generation (DR-011).
+  - Clients cannot SEND; they act through the REST API.
+  - Messages to a connection stop when its token expires; the client reconnects with a fresh token.
+- **Alternative:**
+  - A token in the handshake query string: it ends up in access logs and proxies.
+  - A cookie: the API deliberately has no cookie auth (DR-003), which keeps it free of CSRF.
+  - A short-lived ticket from a REST call: an extra round trip and more state.
+- **Why:** browsers cannot set headers on the WebSocket handshake, and the CONNECT frame is the first point where the client can send a header. It reuses the same decoder, claims and checks as the REST API.
+- **Cost:** an open handshake costs the server a connection until CONNECT fails. The connection is closed on the first refused frame.
+- **Tested:**
+  - Missing and invalid tokens.
+  - The role, table and restaurant matrix, plus unknown and wildcard topics.
+  - A diner whose table's code was rotated.
+  - An expired connection receiving nothing.
+  - SEND refused.
+
+### DR-015: Realtime pushes are built from domain events, at least once, with an event ID (Phase 4)
+- **Choice:**
+  - The realtime module consumes `OrderPlaced`, `OrderStatusChanged`, `WaiterCalled`, `WaiterCallAcknowledged` and `ItemAvailabilityChanged`, and pushes `{type, eventId, occurredAt, data}` to the topics in DR-014 through the `RealtimeBroadcaster` port.
+  - Each consumer records processed event IDs in the `realtime` schema, so a redelivered event is not pushed twice.
+  - `eventId` lets screens ignore anything they see twice; for example, the same event can arrive on two subscriptions.
+- **Alternative:** the ordering and catalog services call the broadcaster directly.
+- **Why:**
+  - Pushes reflect committed state only: the outbox relays after commit.
+  - Business modules stay unaware of screens.
+  - Microservices mode only swaps the bus and the broadcaster (Redis fan-out) without touching this code.
+- **Cost:**
+  - A push is not a source of truth. A screen that reconnects reloads state over REST, because messages sent while it was offline are not replayed.
+  - Order is per event, not global.
+- **Tested:** the kitchen, waiters and table each receive order events; other tables don't; availability reaches the menu topic; a duplicate is pushed once.
+
+### DR-016: Waiter calls: one open call per table session, rate-limited per table (Phase 4)
+- **Choice:**
+  - Calling while the session has an open call returns that call (`200`) and alerts no one again. Otherwise a new call is created (`201`) and `WaiterCalled` is emitted.
+  - New calls are limited per table (default 3 per 10 minutes; the limit was chosen, not measured, and is configurable). Over the limit: `429` with `Retry-After`.
+  - A waiter or owner acknowledges, which emits `WaiterCallAcknowledged`; it clears other waiters' alerts and tells the table.
+  - Closing the session withdraws its open calls.
+  - Simultaneous taps are serialised with a transaction-scoped advisory lock per session, so they don't spend rate-limit tokens. A partial unique index also guarantees at most one open call.
+- **Alternative:** every tap is a new call, limited per diner.
+- **Why:** the waiter needs to know which table, not how many times it was tapped. Limiting per table matches the brief ("rate-limited per table") and holds even when several diners at the table tap.
+- **Tested:**
+  - The live alert and the acknowledgement round trip.
+  - Repeated and simultaneous calls give one call.
+  - The rate limit, with other tables unaffected.
+  - Role checks, tenant isolation, and closed or rotated tables.

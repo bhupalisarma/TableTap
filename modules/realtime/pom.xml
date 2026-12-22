@@ -19,6 +19,15 @@
             <groupId>com.tabletap</groupId>
             <artifactId>common</artifactId>
         </dependency>
+        <!-- Only catalog's api package is used (TableDirectory, to check diners' QR generation); enforced by the architecture tests. -->
+        <dependency>
+            <groupId>com.tabletap</groupId>
+            <artifactId>catalog</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -38,6 +38,6 @@ public class InMemoryModeConfiguration {
 
     @Bean
     RealtimeBroadcaster realtimeBroadcaster(ObjectProvider<LocalRealtimeDelivery> deliveries) {
-        return new InMemoryRealtimeBroadcaster(deliveries.orderedStream().toList());
+        return new InMemoryRealtimeBroadcaster(() -> deliveries.orderedStream().toList());
     }
 }

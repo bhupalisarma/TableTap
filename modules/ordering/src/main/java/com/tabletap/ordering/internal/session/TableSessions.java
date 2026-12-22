@@ -125,7 +125,14 @@ public class TableSessions {
             throw OrderingErrors.sessionHasOrders();
         }
         session.close(staff, clock.instant());
+        cancelOpenWaiterCalls(sessionId);
         return session;
+    }
+
+    /** A closed table needs no waiter: its unanswered calls are withdrawn (no event; screens drop them). */
+    void cancelOpenWaiterCalls(UUID sessionId) {
+        jdbc.update("update ordering.waiter_calls set status = 'CANCELLED' where session_id = ? and status = 'OPEN'",
+                sessionId);
     }
 
     /** Called inside an order's transaction: blocks a concurrent close until the order is recorded. */

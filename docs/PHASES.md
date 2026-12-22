@@ -63,6 +63,69 @@ The owner approved working through Phases 3, 4 and 5 without stopping, on these 
 - Chosen: yes. Each order is marked `placedByMe`.
 - Why: the party shares one bill and one session (and the by-items split in Phase 5 needs it). Only the diner who placed an order can cancel it.
 
+### Phase 4
+
+**U12. How does a WebSocket client authenticate?**
+- Options: the token in the query string, a cookie, a one-time ticket, or a header on the STOMP CONNECT frame.
+- Chosen: a header on the CONNECT frame (DR-014).
+- Why:
+  - A query string leaks into logs.
+  - The API has no cookies by design (DR-003).
+  - A ticket adds state and a round trip.
+- Note: the JWT decoder's default clock-skew tolerance (60 s) applies at CONNECT, as it does for REST.
+
+**U13. Which topics exist?**
+- Chosen: the three in `RealtimeTopic` (kitchen, waiters, table), plus a restaurant-wide `menu` topic.
+- Why: when an item sells out, diners currently browsing should see it live ("availability" in the brief). The menu topic carries no private data, so every role at the restaurant may listen.
+
+**U14. What happens when a connection's token expires?**
+- Chosen: messages stop at expiry; the client reconnects with a refreshed token.
+- Why: otherwise a deactivated staff member, or a diner whose session closed, would keep receiving updates for as long as the socket stayed open.
+
+**U15. How should repeated and concurrent calls behave, and how should they be limited?**
+- Chosen (DR-016): one open call per session, repeats return it; 3 new calls per table per 10 minutes. Both are configurable.
+- Why: the limit is per table, as in the brief. The value is a design choice, not a measurement.
+
+**U16. Where do waiter calls live?**
+- Chosen: in the ordering module (`ordering.waiter_calls`).
+- Why: the brief lists call-waiter requests under ordering's responsibilities and `waiter_calls` in its data model. Realtime only pushes.
+
+**U17. Is a new event needed for acknowledgements?**
+- Chosen: yes, `WaiterCallAcknowledged`.
+- Why: other waiters' alerts must clear and the table must learn someone is coming. The brief's event list is a minimum set.
+
+Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first use, for the same reason as U10. Without this, the WebSocket delivery was missing, because it was created after the broadcaster.
+
+
+## Phase 4: Realtime (done unattended; awaiting review)
+
+### Built
+- **WebSocket:**
+  - STOMP at `/ws`. JWT on the CONNECT frame (DR-014).
+  - Topics `/topic/restaurants/{rid}/kitchen`, `/waiters`, `/tables/{tableId}` and `/menu`, authorised per role, table and restaurant. A diner also needs the table's current QR generation.
+  - Clients cannot send. Messages stop at token expiry.
+  - Heartbeats every 10 s (a chosen value). Frames are limited to 16 KiB.
+- **Pushes (DR-015):**
+  - Order placed and order status changed go to the kitchen, the waiters and the order's table.
+  - Waiter called and acknowledged go to the waiters and the table.
+  - Item availability goes to the menu topic.
+  - Each push carries `type`, `eventId`, `occurredAt` and `data`.
+  - Consumers are idempotent (`realtime.processed_events`).
+- **Call waiter (DR-016):** diners call (optional note, up to 100 characters); waiters and owners list and acknowledge.
+  - At most one open call per session; simultaneous taps are serialised.
+  - Rate-limited per table.
+  - Closing the session withdraws its open calls.
+- **Tests:** 261 in total, all passing without Docker. New:
+  - Realtime, over real WebSocket connections: live delivery to the kitchen, waiters and table; another table hears nothing; availability on the menu topic; a duplicate pushed once; missing or invalid token refused; the subscription matrix; a rotated QR refused; expiry; SEND refused.
+  - Waiter calls: the full round trip live; repeat and simultaneous calls; the rate limit; roles; tenant isolation; closed or revoked tables.
+  - Unit tests for the topic rules.
+
+### Decisions
+- DR-014 to DR-016 in `docs/DESIGN.md`, plus U12–U17 above.
+
+### Deviations from the brief
+- None. `spring-boot-starter-websocket` is the brief's "Spring WebSocket with STOMP".
+- The event set gains `WaiterCallAcknowledged`; the brief's list is a minimum.
 
 ## Phase 3: Ordering core (done unattended; awaiting review)
 

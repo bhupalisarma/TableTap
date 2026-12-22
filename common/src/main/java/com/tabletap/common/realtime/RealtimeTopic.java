@@ -31,6 +31,11 @@ public record RealtimeTopic(RestaurantId restaurantId, String destination) {
         return new RealtimeTopic(restaurantId, base(restaurantId) + "/tables/" + tableId);
     }
 
+    /** Restaurant-wide menu changes (availability): anyone at the restaurant may listen. */
+    public static RealtimeTopic menu(RestaurantId restaurantId) {
+        return new RealtimeTopic(restaurantId, base(restaurantId) + "/menu");
+    }
+
     private static String base(RestaurantId restaurantId) {
         return "/topic/restaurants/" + restaurantId.value();
     }

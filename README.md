@@ -162,8 +162,29 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 | `GET /api/v1/table-sessions?status=…`, `/{id}` | staff | Table sessions with their orders |
 | `POST /api/v1/table-sessions/{id}/close` | waiter, owner | Close a session with nothing to pay for |
 
+| `POST /api/v1/diner/waiter-calls` | diner | Call a waiter (optional `note`); while a call is open it is returned (200) instead of alerting again; rate-limited per table |
+| `GET /api/v1/diner/waiter-calls/open` | diner | The table's open call (204 if none) |
+| `GET /api/v1/waiter-calls?status=OPEN`, `POST /api/v1/waiter-calls/{id}/acknowledge` | waiter, owner | See and acknowledge calls |
+
 Diner ordering calls answer `403 TABLE_ACCESS_REVOKED` once the table's QR code has been rotated (or the table removed), and `409 TABLE_SESSION_CLOSED` once the diner's session has closed; in both cases the diner scans the table's code and signs in again.
 | `GET /.well-known/jwks.json` | public | Public keys for verifying access tokens |
 | `GET /actuator/health/liveness`, `/readiness` | public | Health probes |
 
 Send access tokens as `Authorization: Bearer <token>`. The restaurant (tenant) always comes from the token, never from the request.
+
+## Live updates (WebSocket)
+
+Connect with STOMP over WebSocket to `/ws` and send the access token as a header of the CONNECT frame:
+
+```js
+const client = new Client({ brokerURL: "wss://<api>/ws", connectHeaders: { Authorization: `Bearer ${accessToken}` } });
+```
+
+| Topic | Who may subscribe | Messages |
+|---|---|---|
+| `/topic/restaurants/{restaurantId}/kitchen` | kitchen, owner | `ORDER_PLACED`, `ORDER_STATUS_CHANGED` |
+| `/topic/restaurants/{restaurantId}/waiters` | waiter, owner | the above, plus `WAITER_CALLED`, `WAITER_CALL_ACKNOWLEDGED` |
+| `/topic/restaurants/{restaurantId}/tables/{tableId}` | that table's diners, waiter, owner | the table's order and waiter-call messages |
+| `/topic/restaurants/{restaurantId}/menu` | anyone at the restaurant | `ITEM_AVAILABILITY_CHANGED` |
+
+Each message is `{ "type", "eventId", "occurredAt", "data" }`. Delivery is at least once, so ignore an `eventId` you have already seen. Messages are not replayed: after reconnecting, reload state over REST. Messages stop when the token expires, so reconnect with a refreshed token. A refused CONNECT or SUBSCRIBE closes the connection with a STOMP `ERROR` frame. Clients cannot send messages.

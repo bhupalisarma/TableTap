@@ -8,6 +8,7 @@ import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
 import com.tabletap.common.events.identity.RestaurantRegistered;
 import com.tabletap.common.events.ordering.OrderPlaced;
 import com.tabletap.common.events.ordering.OrderStatusChanged;
+import com.tabletap.common.events.ordering.WaiterCalled;
 
 /** Test doubles shared by every {@link AppIntegrationTest}, so all those tests share one application context. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -37,5 +38,10 @@ public class TestDoubles {
     @Bean
     RecordingEventHandler<OrderStatusChanged> orderStatusRecorder() {
         return new RecordingEventHandler<>(OrderStatusChanged.class);
+    }
+
+    @Bean
+    RecordingEventHandler<WaiterCalled> waiterCalledRecorder() {
+        return new RecordingEventHandler<>(WaiterCalled.class);
     }
 }
