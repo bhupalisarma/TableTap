@@ -107,3 +107,43 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Alternative:** sign-up calls catalog synchronously, or catalog creates the restaurant lazily on first use.
 - **Why:** one module owns each table, and there is no distributed transaction across services. In combined mode the outbox relay is woken on commit, so the delay is short; it has not been measured yet (Phase 8). Lazy creation wouldn't know the restaurant's name.
 - **Cost:** clients must handle one retryable error code right after sign-up. The tests do so (`awaitRestaurantReady`).
+
+### DR-011: A diner's access is bound to one session and one QR token generation (Phase 3)
+- **Choice:**
+  - Diner tokens carry `tgen`, the generation of the table's QR token at sign-in. Catalog increments it on every rotation.
+  - On every diner ordering call, ordering asks catalog (`TableDirectory.findById`) whether the table still exists and is on that generation; if not, it answers `403 TABLE_ACCESS_REVOKED`.
+  - Each diner token (its `jti`) joins exactly one table session. Once that session closes, the token cannot order or join another session (`409 TABLE_SESSION_CLOSED`); the diner signs in again.
+- **Alternative:**
+  - A catalog event (`TableTokenRotated`) that ordering consumes to revoke memberships. This is eventually consistent, so there is a window after rotation in which old tokens still work.
+  - Or short-lived diner tokens with refresh.
+- **Why:** the owner's instruction was explicit: rotation and session close must stop ordering even with an unexpired 3-hour token. A synchronous check is exact. Ordering already depends on catalog synchronously for stock (DR-007), so this adds no new failure mode. Binding a token to one session stops a token from an earlier party being used on the next party's bill.
+- **Cost:**
+  - One extra catalog lookup per diner call (an in-process primary-key query in combined mode; an HTTP call in microservices mode, which Phase 6 protects with timeouts and a circuit breaker).
+  - Diners who were seated when the code was rotated must scan the new code.
+- **Tested:** the rotation and session-close cases from the owner's instruction, plus removal of the table and rejoining with the same token after the session closed.
+
+### DR-012: Order placement in three steps: claim, reserve, record (Phase 3)
+- **Choice:** the steps are described in `OrderPlacement`'s Javadoc:
+  1. Claim the idempotency key, in its own transaction, which fixes the order ID.
+  2. Reserve stock in catalog under that ID, which is idempotent.
+  3. Record the order, its history and the `OrderPlaced` event, and mark the key completed, all in one transaction that holds a shared lock on the session.
+  - **Retries:** a repeat with the same key and body returns the original order (`201`, `Idempotent-Replayed: true`). A different body gets `422`. A concurrent duplicate gets `409 ORDER_IN_PROGRESS`. A rejection is stored and repeated.
+  - **Recovery:** a placement left `PENDING` is finished by a retry after 30 s (same order ID, so the same reservation is reused). If nobody retries, a sweeper releases its stock after 5 min.
+- **Alternative:** one transaction that wraps the catalog call.
+- **Why:** in microservices mode the catalog call is remote. Holding a database transaction and row locks across it ties up connections, and still cannot make the two databases commit atomically. Using the order ID as the reservation ID makes every step safe to repeat.
+- **Cost:** a crash between steps 2 and 3 holds stock for up to `abandon-after` (5 min) unless the client retries.
+- **Tested:**
+  - Parallel duplicates create exactly one order.
+  - A replay returns the same order with stock taken once.
+  - A different body under the same key is refused.
+  - Rejections are remembered per key.
+  - A crashed placement is finished by a retry, reusing its reservation.
+  - The sweeper releases abandoned stock.
+  - 16 diners racing for 5 portions get exactly 5 orders.
+
+### DR-013: Stock is released by catalog consuming `OrderStatusChanged` (Phase 3)
+- **Choice:** when an order becomes REJECTED or CANCELLED, ordering only records the event (outbox). Catalog's idempotent consumer releases the reservation.
+- **Alternative:** ordering calls `StockReservations.release` synchronously during the transition.
+- **Why:** the transition commits even if catalog is briefly down, and the release is retried by the bus, with a dead-letter queue in microservices mode, instead of being lost or failing the kitchen's click. Release is idempotent per order, so redelivery and a reject/cancel race can't double-release.
+- **Cost:** stock comes back shortly after the transition rather than within it (the relay delay; not yet measured).
+- **Tested:** reject and cancel both release; a concurrent reject and cancel releases exactly once.

@@ -13,6 +13,8 @@ spring:
       connection-timeout: 5000   # ms (Hikari binds a plain long, not a Duration)
   jpa:
     open-in-view: false
+    properties:
+      hibernate.default_batch_fetch_size: 50   # loads order lines for a page of orders in one query
     hibernate:
       ddl-auto: validate   # schema is owned by Flyway migrations, never by Hibernate
   lifecycle:

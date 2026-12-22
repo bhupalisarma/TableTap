@@ -1,0 +1,90 @@
+package com.tabletap.ordering.internal;
+
+import org.springframework.http.HttpStatus;
+
+import com.tabletap.common.error.ApiException;
+import com.tabletap.common.events.ordering.OrderStatus;
+
+/** Error codes of the ordering endpoints. Messages are shown to clients. */
+public final class OrderingErrors {
+
+    private OrderingErrors() {
+    }
+
+    public static ApiException tableAccessRevoked() {
+        return new ApiException(HttpStatus.FORBIDDEN, "TABLE_ACCESS_REVOKED",
+                "This table's QR code has changed or the table was removed; scan the code on the table again");
+    }
+
+    public static ApiException notJoined() {
+        return new ApiException(HttpStatus.CONFLICT, "SESSION_NOT_JOINED", "Join the table's session first");
+    }
+
+    public static ApiException sessionClosed() {
+        return new ApiException(HttpStatus.CONFLICT, "TABLE_SESSION_CLOSED",
+                "This table session has closed; scan the code on the table and sign in again");
+    }
+
+    public static ApiException sessionNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "TABLE_SESSION_NOT_FOUND", "Table session not found");
+    }
+
+    public static ApiException sessionHasOrders() {
+        return new ApiException(HttpStatus.CONFLICT, "SESSION_HAS_ORDERS",
+                "The session has orders; it closes when its bill is paid");
+    }
+
+    public static ApiException orderNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order not found");
+    }
+
+    public static ApiException invalidTransition(OrderStatus from, OrderStatus to) {
+        return new ApiException(HttpStatus.CONFLICT, "INVALID_TRANSITION",
+                "An order cannot go from " + from + " to " + to);
+    }
+
+    public static ApiException transitionNotAllowed(OrderStatus to) {
+        return new ApiException(HttpStatus.FORBIDDEN, "TRANSITION_NOT_ALLOWED",
+                "Your role cannot move an order to " + to);
+    }
+
+    public static ApiException idempotencyKeyMissing() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED",
+                "Send an Idempotency-Key header (8 to 100 letters, digits, '-' or '_')");
+    }
+
+    public static ApiException idempotencyKeyReused() {
+        return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "IDEMPOTENCY_KEY_REUSED",
+                "This Idempotency-Key was already used for a different order");
+    }
+
+    public static ApiException orderInProgress() {
+        return new ApiException(HttpStatus.CONFLICT, "ORDER_IN_PROGRESS",
+                "An order with this Idempotency-Key is still being placed; retry shortly");
+    }
+
+    public static ApiException itemsUnavailable() {
+        return new ApiException(HttpStatus.CONFLICT, "ITEMS_UNAVAILABLE",
+                "Some items are no longer available; refresh the menu");
+    }
+
+    public static ApiException insufficientStock() {
+        return new ApiException(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK",
+                "Not enough portions are left of some items; refresh the menu");
+    }
+
+    public static ApiException orderNotPlaced() {
+        return new ApiException(HttpStatus.CONFLICT, "ORDER_NOT_PLACED",
+                "This order could not be placed; try again with a new Idempotency-Key");
+    }
+
+    /** Re-creates a stored rejection, so a retried request gets the same answer. */
+    public static ApiException byCode(String code) {
+        return switch (code) {
+            case "ITEMS_UNAVAILABLE" -> itemsUnavailable();
+            case "INSUFFICIENT_STOCK" -> insufficientStock();
+            case "TABLE_SESSION_CLOSED" -> sessionClosed();
+            default -> orderNotPlaced();
+        };
+    }
+}

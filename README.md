@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phase 2 (catalog) is complete: restaurants, tables with QR codes, the menu with availability and stock, and the cached diner menu. Phase 1 (identity) is done. Ordering, realtime updates and billing come in later phases.
+**Status:** Phases 3–5 were built unattended and await review (see `docs/PHASES.md`). Phase 2 (catalog) is complete: restaurants, tables with QR codes, the menu with availability and stock, and the cached diner menu. Phase 1 (identity) is done. Ordering, realtime updates and billing come in later phases.
 
 ## Versions
 
@@ -153,6 +153,16 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 | `POST`, `GET /api/v1/menu/items`, `GET`, `PUT`, `DELETE /api/v1/menu/items/{id}` | owner | Items (price in paise), with stock |
 | `PUT /api/v1/menu/items/{id}/availability` | owner, kitchen | Switch an item on or off (the only menu change the kitchen can make) |
 | `PUT`, `DELETE /api/v1/menu/items/{id}/stock`, `POST /api/v1/menu/items/{id}/stock/adjust` | owner | Set the stock, stop tracking it, or add/remove portions relative to the current level |
+| `POST /api/v1/diner/session` | diner | Join the table's open session (opens one if needed); repeatable |
+| `GET /api/v1/diner/session` | diner | The diner's session and all of its orders |
+| `POST /api/v1/diner/orders` | diner | Place the cart. Requires `Idempotency-Key` (8–100 of `A-Z a-z 0-9 - _`); a retry returns the original order |
+| `POST /api/v1/diner/orders/{id}/cancel` | diner | Cancel your own order before preparation starts |
+| `GET /api/v1/orders?status=…&sessionId=…`, `GET /api/v1/orders/{id}` | staff | Orders (oldest first, paginated); detail with status history |
+| `POST /api/v1/orders/{id}/status` | staff | Next state: kitchen ACCEPTED/PREPARING/READY/REJECTED, waiter SERVED/CANCELLED, owner any |
+| `GET /api/v1/table-sessions?status=…`, `/{id}` | staff | Table sessions with their orders |
+| `POST /api/v1/table-sessions/{id}/close` | waiter, owner | Close a session with nothing to pay for |
+
+Diner ordering calls answer `403 TABLE_ACCESS_REVOKED` once the table's QR code has been rotated (or the table removed), and `409 TABLE_SESSION_CLOSED` once the diner's session has closed; in both cases the diner scans the table's code and signs in again.
 | `GET /.well-known/jwks.json` | public | Public keys for verifying access tokens |
 | `GET /actuator/health/liveness`, `/readiness` | public | Health probes |
 

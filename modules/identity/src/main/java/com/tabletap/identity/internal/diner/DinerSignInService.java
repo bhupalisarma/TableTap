@@ -111,7 +111,7 @@ public class DinerSignInService {
         switch (otp.verify(codes.hash(otp.id(), code), now, settings.maxAttempts())) {
             case VERIFIED -> {
                 UUID dinerId = identities.recordVerified(restaurantId, normalized, now);
-                return new SignedIn(accessTokens.diner(dinerId, table.restaurantId(), table.tableId()), table);
+                return new SignedIn(accessTokens.diner(dinerId, table.restaurantId(), table.tableId(), table.tokenGeneration()), table);
             }
             case EXPIRED -> throw new CodeRejected("OTP_EXPIRED", "This code has expired; request a new one");
             case LOCKED -> throw new CodeRejected("OTP_LOCKED", "Too many wrong attempts; request a new code");

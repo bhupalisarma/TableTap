@@ -48,10 +48,16 @@ public class CurrentUser implements TenantContext {
             }
             Role role = Role.valueOf(roles.getFirst());
             Optional<UUID> table = Optional.ofNullable(jwt.getClaimAsString(TokenClaims.TABLE_ID)).map(UUID::fromString);
-            if (role == Role.DINER && table.isEmpty()) {
+            Optional<Long> generation = Optional.ofNullable(jwt.getClaimAsString(TokenClaims.TABLE_GENERATION))
+                    .map(Long::valueOf);
+            if (role == Role.DINER && (table.isEmpty() || generation.isEmpty())) {
                 throw new IllegalArgumentException("diner token without table");
             }
-            return new AuthenticatedUser(subject, restaurant, role, table);
+            String tokenId = jwt.getId();
+            if (tokenId == null || tokenId.isBlank()) {
+                throw new IllegalArgumentException("token without jti");
+            }
+            return new AuthenticatedUser(subject, restaurant, role, table, generation, tokenId);
         } catch (RuntimeException e) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHENTICATED,
                     "Access token is not valid");

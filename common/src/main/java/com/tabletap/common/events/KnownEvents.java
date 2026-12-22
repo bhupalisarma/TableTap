@@ -10,6 +10,8 @@ import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
 import com.tabletap.common.events.identity.OtpRequested;
 import com.tabletap.common.events.identity.RestaurantRegistered;
 import com.tabletap.common.events.identity.StaffInvited;
+import com.tabletap.common.events.ordering.OrderPlaced;
+import com.tabletap.common.events.ordering.OrderStatusChanged;
 
 /**
  * Every event type in the system, so a stored or received envelope can be turned back into its Java
@@ -21,7 +23,9 @@ public final class KnownEvents {
             RestaurantRegistered.class,
             StaffInvited.class,
             OtpRequested.class,
-            ItemAvailabilityChanged.class);
+            ItemAvailabilityChanged.class,
+            OrderPlaced.class,
+            OrderStatusChanged.class);
 
     private static final Map<String, Class<? extends DomainEvent>> BY_KEY = ALL.stream()
             .collect(Collectors.toUnmodifiableMap(KnownEvents::key, Function.identity()));

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -119,6 +120,31 @@ public abstract class ApiTestBase {
                 Map.of("tableToken", tableToken, "email", email, "code", code), null);
         assertThat(verified.status()).as(verified.body().toString()).isEqualTo(200);
         return verified.text("accessToken");
+    }
+
+    /** Signs a new diner in at the table and joins its session; returns the diner's token. */
+    protected String seatDiner(Table table) {
+        String token = signInDiner(table.token(), uniqueEmail("diner"));
+        TestApi.Response joined = api.post("/api/v1/diner/session", Map.of(), token);
+        assertThat(joined.status()).as(joined.body().toString()).isEqualTo(200);
+        return token;
+    }
+
+    protected static Map<String, Object> line(UUID itemId, int quantity) {
+        return Map.of("itemId", itemId.toString(), "quantity", quantity);
+    }
+
+    protected TestApi.Response placeOrder(String dinerToken, String idempotencyKey, List<Map<String, Object>> lines) {
+        return api.post("/api/v1/diner/orders", Map.of("lines", lines), dinerToken,
+                idempotencyKey == null ? Map.of() : Map.of("Idempotency-Key", idempotencyKey));
+    }
+
+    protected static String newKey() {
+        return "key-" + UUID.randomUUID();
+    }
+
+    protected TestApi.Response moveOrder(Staff staff, String orderId, String status) {
+        return api.post("/api/v1/orders/" + orderId + "/status", Map.of("status", status), staff.accessToken());
     }
 
     protected Staff toStaff(String email, TestApi.Response session) {

@@ -48,10 +48,11 @@ public class AccessTokenIssuer {
         return sign(claims, properties.jwt().accessTokenTtl());
     }
 
-    public AccessToken diner(UUID dinerId, RestaurantId restaurantId, UUID tableId) {
+    public AccessToken diner(UUID dinerId, RestaurantId restaurantId, UUID tableId, long tableGeneration) {
         JwtClaimsSet.Builder claims = base(dinerId, restaurantId, Role.DINER, properties.jwt().dinerTokenTtl())
                 .claim(TokenClaims.KIND, TokenClaims.KIND_DINER)
-                .claim(TokenClaims.TABLE_ID, tableId.toString());
+                .claim(TokenClaims.TABLE_ID, tableId.toString())
+                .claim(TokenClaims.TABLE_GENERATION, tableGeneration);
         return sign(claims, properties.jwt().dinerTokenTtl());
     }
 

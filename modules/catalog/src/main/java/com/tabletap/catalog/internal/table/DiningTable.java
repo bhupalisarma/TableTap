@@ -36,6 +36,9 @@ public class DiningTable {
     @Column(name = "token_rotated_at", nullable = false)
     private Instant tokenRotatedAt;
 
+    @Column(name = "token_generation", nullable = false)
+    private long tokenGeneration;
+
     protected DiningTable() {
     }
 
@@ -47,6 +50,7 @@ public class DiningTable {
         this.active = true;
         this.createdAt = now;
         this.tokenRotatedAt = now;
+        this.tokenGeneration = 1;
     }
 
     public UUID id() {
@@ -77,6 +81,11 @@ public class DiningTable {
         return tokenRotatedAt;
     }
 
+    /** Starts at 1; incremented by every rotation. */
+    public long tokenGeneration() {
+        return tokenGeneration;
+    }
+
     void relabel(String label) {
         this.label = label;
     }
@@ -85,6 +94,7 @@ public class DiningTable {
     void rotateToken(String newToken, Instant now) {
         this.qrToken = newToken;
         this.tokenRotatedAt = now;
+        this.tokenGeneration++;
     }
 
     /** Removed tables keep their row (history) but their QR code stops working. */

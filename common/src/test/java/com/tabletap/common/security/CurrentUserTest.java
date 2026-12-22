@@ -19,7 +19,7 @@ class CurrentUserTest {
 
     private Jwt.Builder jwt() {
         return Jwt.withTokenValue("t").header("alg", "RS256").issuedAt(Instant.now())
-                .expiresAt(Instant.now().plusSeconds(60)).subject(subject.toString())
+                .expiresAt(Instant.now().plusSeconds(60)).subject(subject.toString()).jti("jti-1")
                 .claim(TokenClaims.RESTAURANT_ID, restaurant.toString());
     }
 
@@ -37,9 +37,11 @@ class CurrentUserTest {
     void dinerTokenCarriesItsTable() {
         UUID table = UUID.randomUUID();
         AuthenticatedUser user = CurrentUser.fromJwt(jwt().claim(TokenClaims.ROLES, List.of("DINER"))
-                .claim(TokenClaims.TABLE_ID, table.toString()).build());
+                .claim(TokenClaims.TABLE_ID, table.toString()).claim(TokenClaims.TABLE_GENERATION, 3).build());
 
         assertThat(user.tableId()).contains(table);
+        assertThat(user.tableGeneration()).contains(3L);
+        assertThat(user.tokenId()).isEqualTo("jti-1");
         assertThat(user.isStaff()).isFalse();
     }
 
@@ -47,6 +49,9 @@ class CurrentUserTest {
     void tokensMissingClaimsOrWithOddRolesAreRejected() {
         assertThatThrownBy(() -> CurrentUser.fromJwt(jwt().claim(TokenClaims.ROLES, List.of("DINER")).build()))
                 .as("diner without table").isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> CurrentUser.fromJwt(jwt().claim(TokenClaims.ROLES, List.of("DINER"))
+                .claim(TokenClaims.TABLE_ID, UUID.randomUUID().toString()).build()))
+                .as("diner without table generation").isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> CurrentUser.fromJwt(jwt().claim(TokenClaims.ROLES, List.of("OWNER", "WAITER")).build()))
                 .as("two roles").isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> CurrentUser.fromJwt(jwt().claim(TokenClaims.ROLES, List.of("ADMIN")).build()))

@@ -6,6 +6,8 @@ import org.springframework.context.annotation.Primary;
 
 import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
 import com.tabletap.common.events.identity.RestaurantRegistered;
+import com.tabletap.common.events.ordering.OrderPlaced;
+import com.tabletap.common.events.ordering.OrderStatusChanged;
 
 /** Test doubles shared by every {@link AppIntegrationTest}, so all those tests share one application context. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -25,5 +27,15 @@ public class TestDoubles {
     @Bean
     RecordingEventHandler<ItemAvailabilityChanged> availabilityRecorder() {
         return new RecordingEventHandler<>(ItemAvailabilityChanged.class);
+    }
+
+    @Bean
+    RecordingEventHandler<OrderPlaced> orderPlacedRecorder() {
+        return new RecordingEventHandler<>(OrderPlaced.class);
+    }
+
+    @Bean
+    RecordingEventHandler<OrderStatusChanged> orderStatusRecorder() {
+        return new RecordingEventHandler<>(OrderStatusChanged.class);
     }
 }

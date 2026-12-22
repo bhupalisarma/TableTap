@@ -1,0 +1,162 @@
+package com.tabletap.ordering.internal.session;
+
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.UUID;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.tabletap.catalog.api.TableDirectory;
+import com.tabletap.catalog.api.TableRef;
+import com.tabletap.common.security.AuthenticatedUser;
+import com.tabletap.common.tenant.RestaurantId;
+import com.tabletap.ordering.internal.OrderingErrors;
+
+/**
+ * Table sessions and who sits at them.
+ *
+ * <p>A diner access token joins exactly one session. Every diner request checks three things: the token
+ * joined a session, the table's QR token is still the generation the diner signed in with (rotation
+ * revokes access, even for a token that has not expired), and, to change anything, the session is open.
+ */
+@Service
+public class TableSessions {
+
+    private final TableSessionRepository sessions;
+    private final SessionDinerRepository diners;
+    private final TableDirectory tables;
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transactions;
+    private final Clock clock;
+
+    TableSessions(TableSessionRepository sessions, SessionDinerRepository diners, TableDirectory tables,
+            JdbcTemplate jdbc, PlatformTransactionManager transactionManager, Clock clock) {
+        this.sessions = sessions;
+        this.diners = diners;
+        this.tables = tables;
+        this.jdbc = jdbc;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.clock = clock;
+    }
+
+    /**
+     * Seats the diner at their table's open session, opening one if there is none. Joining again with the
+     * same token returns the same session; a token whose session has closed cannot join another.
+     */
+    public DinerSeat join(AuthenticatedUser diner) {
+        TableRef table = currentTable(diner);
+        return transactions.execute(status -> {
+            var existing = diners.findByTokenId(diner.tokenId());
+            if (existing.isPresent()) {
+                return seat(diner, existing.get(), true);
+            }
+            Instant now = clock.instant();
+            // The partial unique index allows one open session per table: concurrent first joins race on
+            // the insert and every loser reads the winner's session.
+            jdbc.update("""
+                    insert into ordering.table_sessions (id, restaurant_id, table_id, table_label, status, opened_at)
+                    values (?, ?, ?, ?, 'OPEN', ?)
+                    on conflict (table_id) where status = 'OPEN' do nothing""",
+                    UUID.randomUUID(), table.restaurantId().value(), table.tableId(), table.label(), Timestamp.from(now));
+            UUID sessionId = jdbc.queryForObject(
+                    "select id from ordering.table_sessions where table_id = ? and restaurant_id = ? and status = 'OPEN'",
+                    UUID.class, table.tableId(), table.restaurantId().value());
+            jdbc.update("""
+                    insert into ordering.session_diners
+                        (id, restaurant_id, session_id, diner_id, token_id, table_generation, joined_at)
+                    values (?, ?, ?, ?, ?, ?, ?)
+                    on conflict (token_id) do nothing""",
+                    UUID.randomUUID(), table.restaurantId().value(), sessionId, diner.subjectId(), diner.tokenId(),
+                    table.tokenGeneration(), Timestamp.from(now));
+            return seat(diner, diners.findByTokenId(diner.tokenId()).orElseThrow(), true);
+        });
+    }
+
+    /**
+     * The diner's verified seat.
+     *
+     * @param mustBeOpen true for anything that changes the session (placing or cancelling orders)
+     */
+    @Transactional(readOnly = true)
+    public DinerSeat requireSeat(AuthenticatedUser diner, boolean mustBeOpen) {
+        currentTable(diner);
+        SessionDiner membership = diners.findByTokenId(diner.tokenId()).orElseThrow(OrderingErrors::notJoined);
+        return seat(diner, membership, mustBeOpen);
+    }
+
+    @Transactional(readOnly = true)
+    public TableSession get(RestaurantId restaurantId, UUID sessionId) {
+        return sessions.findByIdAndRestaurantId(sessionId, restaurantId.value())
+                .orElseThrow(OrderingErrors::sessionNotFound);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<TableSession> list(RestaurantId restaurantId, TableSession.Status status, Pageable pageable) {
+        return sessions.findAll(restaurantId.value(), status, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public long dinerCount(UUID sessionId) {
+        return diners.countBySession(sessionId);
+    }
+
+    /**
+     * Closes a session that has nothing to pay for (every order, if any, was rejected or cancelled).
+     * Sessions with orders close when their bill is paid.
+     */
+    @Transactional
+    public TableSession closeWithoutBill(AuthenticatedUser staff, UUID sessionId) {
+        TableSession session = sessions.findForUpdate(sessionId, staff.restaurantId().value())
+                .orElseThrow(OrderingErrors::sessionNotFound);
+        if (!session.isOpen()) {
+            throw OrderingErrors.sessionClosed();
+        }
+        Integer billable = jdbc.queryForObject("""
+                select count(*) from ordering.orders
+                where session_id = ? and status not in ('REJECTED', 'CANCELLED')""", Integer.class, sessionId);
+        if (billable != null && billable > 0) {
+            throw OrderingErrors.sessionHasOrders();
+        }
+        session.close(staff, clock.instant());
+        return session;
+    }
+
+    /** Called inside an order's transaction: blocks a concurrent close until the order is recorded. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockOpenForOrder(RestaurantId restaurantId, UUID sessionId) {
+        return sessions.findForShare(sessionId, restaurantId.value()).map(TableSession::isOpen).orElse(false);
+    }
+
+    /** The diner's table as it is now; fails if it was removed or its QR token rotated since sign-in. */
+    private TableRef currentTable(AuthenticatedUser diner) {
+        UUID tableId = diner.tableId().orElseThrow(OrderingErrors::tableAccessRevoked);
+        long generation = diner.tableGeneration().orElseThrow(OrderingErrors::tableAccessRevoked);
+        TableRef table = tables.findById(diner.restaurantId(), tableId).orElseThrow(OrderingErrors::tableAccessRevoked);
+        if (table.tokenGeneration() != generation) {
+            throw OrderingErrors.tableAccessRevoked();
+        }
+        return table;
+    }
+
+    private DinerSeat seat(AuthenticatedUser diner, SessionDiner membership, boolean mustBeOpen) {
+        if (!membership.restaurantId().equals(diner.restaurantId().value())) {
+            throw OrderingErrors.notJoined(); // cannot happen with a valid token; never cross tenants
+        }
+        TableSession session = sessions.findByIdAndRestaurantId(membership.sessionId(), membership.restaurantId())
+                .orElseThrow(OrderingErrors::notJoined);
+        if (!session.tableId().equals(diner.tableId().orElse(null))) {
+            throw OrderingErrors.tableAccessRevoked();
+        }
+        if (mustBeOpen && !session.isOpen()) {
+            throw OrderingErrors.sessionClosed();
+        }
+        return new DinerSeat(diner.restaurantId(), membership.id(), membership.dinerId(), session);
+    }
+}

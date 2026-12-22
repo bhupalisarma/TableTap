@@ -18,6 +18,7 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.tabletap.catalog.api.ReservationLine;
@@ -58,7 +59,11 @@ class StockService implements StockReservations {
     StockService(JdbcTemplate jdbc, PlatformTransactionManager transactionManager, MenuVersions menuVersions,
             AvailabilityChanges availability, JsonMapper json, Clock clock) {
         this.jdbc = jdbc;
+        // Always a transaction of its own: this is another service's operation, even when it runs in the
+        // same process. Joining a caller's transaction would let a rejection mark the caller's work
+        // rollback-only, and would behave differently from microservices mode.
         this.transactions = new TransactionTemplate(transactionManager);
+        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.menuVersions = menuVersions;
         this.availability = availability;
         this.json = json;

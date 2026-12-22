@@ -44,6 +44,8 @@ class DinerSignInTest extends ApiTestBase {
         assertThat(claims.getStringClaim("rid")).isEqualTo(owner.restaurantId().toString());
         assertThat(claims.getStringClaim("tid")).isEqualTo(table.id().toString());
         assertThat(claims.getStringListClaim("roles")).containsExactly("DINER");
+        assertThat(claims.getLongClaim("tgen")).as("QR token generation, revoked by rotation").isEqualTo(1L);
+        assertThat(claims.getJWTID()).isNotBlank();
     }
 
     @Test

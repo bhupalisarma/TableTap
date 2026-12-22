@@ -23,7 +23,7 @@ public class InMemoryModeConfiguration {
     @Bean
     InMemoryEventBus eventPublisher(ObjectProvider<EventHandler<?>> handlers, JsonMapper jsonMapper,
             InMemoryProperties properties) {
-        return new InMemoryEventBus(handlers.orderedStream().toList(), jsonMapper, properties.events());
+        return new InMemoryEventBus(() -> handlers.orderedStream().toList(), jsonMapper, properties.events());
     }
 
     @Bean

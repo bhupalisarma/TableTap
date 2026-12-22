@@ -12,6 +12,12 @@ public final class TokenClaims {
     /** Diner tokens only: the table the diner verified at. */
     public static final String TABLE_ID = "tid";
 
+    /**
+     * Diner tokens only: the generation of the table's QR token the diner signed in with. Rotating the QR
+     * token increments the generation, which revokes every diner token issued before.
+     */
+    public static final String TABLE_GENERATION = "tgen";
+
     public static final String KIND_STAFF = "staff";
     public static final String KIND_DINER = "diner";
 

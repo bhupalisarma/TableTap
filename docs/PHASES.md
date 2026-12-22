@@ -1,5 +1,98 @@
 # Phase log
 
+## Decisions made while unattended (Phases 3–5, night of 2026-12-22)
+
+The owner approved working through Phases 3, 4 and 5 without stopping, on these terms: record each question that would normally be asked, together with the choice and the reasoning. Each item below was decided following CLAUDE.md and is open to review.
+
+### Phase 3
+
+**U1. How does a diner join the table session?**
+- Options: an explicit `POST /api/v1/diner/session` after sign-in, or identity opening and joining the session while verifying the code.
+- Chosen: the explicit endpoint, which is repeatable.
+- Why: identity would otherwise have to call ordering, a new cross-module dependency. Hard rule 6 prefers ordering to own its sessions. The frontend calls join once after sign-in.
+
+**U2. How are diner tokens revoked when the QR token is rotated?**
+- Options: a synchronous generation check per call, or an event-driven revocation.
+- Chosen: the synchronous check; diner tokens carry a `tgen` claim (DR-011).
+- Why: the owner required rotation to stop ordering "even with a valid 3-hour token", and an event would leave a window where it doesn't. Changes made to earlier phases for this:
+  - catalog: `tables.token_generation` (migration V2), `TableRef.tokenGeneration` and `TableDirectory.findById`;
+  - identity: puts `tgen` in diner tokens;
+  - common: `AuthenticatedUser` now carries `tableGeneration` and `tokenId`.
+
+**U3. What does "cannot order once the session is closed" mean if the table later has a new session?**
+- Chosen: a diner token joins exactly one session. After it closes, that token can't order or join the next session; the diner signs in again.
+- Why: otherwise a token from an earlier party could order onto the next party's bill, which is exactly what the instruction guards against.
+
+**U4. Where does the cart live?**
+- Chosen: on the client. The placed order carries its lines.
+- Why: the brief's data model has no cart table, and a server cart would add state without adding a rule. The server validates the whole cart at placement.
+
+**U5. How does a session close before billing exists?**
+- Chosen: waiters and owners can close a session only if nothing in it is billable (every order, if any, was rejected or cancelled). Otherwise the answer is `409 SESSION_HAS_ORDERS`. Sessions with orders close when their bill is paid (Phase 5).
+- Why: the brief closes a session when its bill is paid, and this keeps that the only way to close one with billable orders.
+
+**U6. Who may make each order transition?**
+- Kitchen: ACCEPTED, PREPARING, READY and REJECTED.
+- Waiter: SERVED and CANCELLED.
+- Diner: CANCELLED, on their own orders only.
+- Owner: anything valid.
+- Why: this follows the roles table in the brief. The brief doesn't say who cancels, so diners (their own orders) and floor staff can; the kitchen rejects instead.
+
+**U7. How is stock released after REJECTED or CANCELLED?**
+- Chosen: catalog consumes `OrderStatusChanged`, rather than ordering calling catalog synchronously (DR-013).
+- Why: it is reliable through the outbox and idempotent.
+
+**U8. What exactly are the idempotency semantics?**
+- Chosen (DR-012):
+  - Replays return `201` with `Idempotent-Replayed: true`.
+  - Rejections are remembered per key.
+  - A concurrent duplicate gets `409 ORDER_IN_PROGRESS`.
+  - Unfinished placements are taken over after 30 s and abandoned (stock released) after 5 min. Both delays are configurable.
+- Why: the brief's rule ("a repeat request with the same key returns the original result") applied to every outcome. The takeover and abandon timings are design choices, not measurements.
+
+**U9. Should catalog reservations join the caller's transaction?**
+- Chosen: no. Reservations always run in their own transaction (`REQUIRES_NEW`).
+- Why: they are another service's operation. Joining would let a stock rejection mark ordering's transaction rollback-only, and would behave differently from microservices mode.
+
+**U10. How should the dependency cycle found at startup be resolved?**
+- The cycle: event bus → handlers → stock service → outbox → relay → event bus.
+- Chosen: the in-memory bus now looks its handlers up after the context is built (still failing startup if one is misconfigured), instead of in its constructor.
+- Why: handlers will often depend on services that publish events, so the bus is the right place to fix it.
+
+**U11. Can every diner at a table see all of the table's orders?**
+- Chosen: yes. Each order is marked `placedByMe`.
+- Why: the party shares one bill and one session (and the by-items split in Phase 5 needs it). Only the diner who placed an order can cancel it.
+
+
+## Phase 3: Ordering core (done unattended; awaiting review)
+
+### Built
+- **Table sessions:**
+  - Diners join the table's open session, and the first diner opens it. A partial unique index allows only one open session per table, and parallel first joins get the same session.
+  - Each diner token is bound to one session (U3) and to the table's QR generation (U2, DR-011).
+  - Staff can list and view sessions. Waiters and owners can close a session that has nothing to pay for (U5).
+- **Orders:**
+  - Diners place a cart (up to 30 lines, 1–20 each, optional notes) with a required `Idempotency-Key`.
+  - Names and prices are copied at placement, so later menu edits don't change an order.
+  - Stock is reserved atomically through catalog, and placement is idempotent end to end (DR-012), with takeover and a sweeper for interrupted placements.
+- **State machine:** the brief's transitions only, with roles per transition (U6). Every transition is stored with actor, role, reason and time. Concurrent changes are applied one at a time (row lock), so only one wins.
+- **Events:** `OrderPlaced` and `OrderStatusChanged`, through ordering's outbox. Catalog releases stock on REJECTED and CANCELLED (DR-013).
+- **Queries:**
+  - Staff: orders, filterable by status (repeatable) and session, oldest first, paginated; order detail with history.
+  - Diners: their session and all of its orders, marked `placedByMe`.
+- **Tests:** 242 in total, all passing without Docker. New:
+  - Sessions: shared, parallel joins, not joined, closed (the owner's case), rotated (the owner's case), table removed, close rules, roles.
+  - Placement: prices fixed, key required, replay, key reused with a different body, parallel duplicates, 16 diners racing for 5 portions, remembered rejections, unavailable and foreign items, validation, takeover after a crash, sweeper.
+  - Lifecycle: full flow with history and events, invalid transitions, role matrix, reject and cancel releasing stock, a diner can't cancel others' orders or after PREPARING, parallel transitions, a reject/cancel race releasing once, the kitchen list, table visibility.
+  - Tenant isolation for orders, sessions and diners.
+  - Unit tests: the state machine, exhaustively, and the request fingerprint.
+
+### Decisions
+- DR-011 to DR-013 in `docs/DESIGN.md`, plus U1–U11 above.
+
+### Deviations from the brief
+- None in scope. The earlier modules changed as listed in U2, U9 and U10. The new endpoints are listed in the README.
+
 ## Phase 2: Catalog (approved 2026-12-22)
 
 ### Built

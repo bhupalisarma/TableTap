@@ -8,10 +8,12 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.Supplier;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.DisposableBean;
 
 import com.tabletap.common.events.DomainEvent;
@@ -35,7 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Not durable: events still being delivered are lost if the process dies. The outbox (ordering and
  * identity) covers that, because the relay republishes anything not yet marked as sent.
  */
-public class InMemoryEventBus implements EventPublisher, DisposableBean {
+public class InMemoryEventBus implements EventPublisher, DisposableBean, SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryEventBus.class);
 
@@ -43,26 +45,58 @@ public class InMemoryEventBus implements EventPublisher, DisposableBean {
     public record DeadLetter(String consumer, String eventJson, String error) {
     }
 
-    private final List<EventHandler<?>> handlers;
+    private final Supplier<List<EventHandler<?>>> handlerSource;
+    private volatile List<EventHandler<?>> handlers;
     private final JsonMapper jsonMapper;
     private final InMemoryProperties.Events settings;
     private final ScheduledExecutorService executor;
     private final Queue<DeadLetter> deadLetters = new ConcurrentLinkedQueue<>();
 
     public InMemoryEventBus(List<EventHandler<?>> handlers, JsonMapper jsonMapper, InMemoryProperties.Events settings) {
-        this.handlers = List.copyOf(handlers);
+        this(() -> handlers, jsonMapper, settings);
+        handlers();
+    }
+
+    /**
+     * Handlers are looked up on first use (or when the context finishes starting, see
+     * {@link #afterSingletonsInstantiated}), not at construction: a handler may depend on a service that
+     * itself publishes events, which would otherwise be a dependency cycle through this bus.
+     */
+    public InMemoryEventBus(Supplier<List<EventHandler<?>>> handlers, JsonMapper jsonMapper,
+            InMemoryProperties.Events settings) {
+        this.handlerSource = handlers;
         this.jsonMapper = jsonMapper;
         this.settings = settings;
         this.executor = Executors.newScheduledThreadPool(settings.workerThreads(),
                 Thread.ofPlatform().name("event-bus-", 0).daemon(true).factory());
-        this.handlers.forEach(h -> EventEnvelope.typeOf(h.eventClass())); // fail fast on a missing @EventType
+    }
+
+    /** Resolves the handlers once every bean exists, so a misconfigured handler still fails startup. */
+    @Override
+    public void afterSingletonsInstantiated() {
+        handlers();
+    }
+
+    private List<EventHandler<?>> handlers() {
+        List<EventHandler<?>> resolved = handlers;
+        if (resolved == null) {
+            synchronized (this) {
+                resolved = handlers;
+                if (resolved == null) {
+                    resolved = List.copyOf(handlerSource.get());
+                    resolved.forEach(h -> EventEnvelope.typeOf(h.eventClass())); // fail fast on a missing @EventType
+                    handlers = resolved;
+                }
+            }
+        }
+        return resolved;
     }
 
     @Override
     public void publish(EventEnvelope<? extends DomainEvent> event) {
         Objects.requireNonNull(event, "event");
         String json = jsonMapper.writeValueAsString(event);
-        for (EventHandler<?> handler : handlers) {
+        for (EventHandler<?> handler : handlers()) {
             EventType accepted = EventEnvelope.typeOf(handler.eventClass());
             if (accepted.name().equals(event.type()) && accepted.version() == event.version()) {
                 schedule(handler, json, 1, Duration.ZERO);
