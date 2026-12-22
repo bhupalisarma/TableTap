@@ -201,3 +201,30 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - Repeated and simultaneous calls give one call.
   - The rate limit, with other tables unaffected.
   - Role checks, tenant isolation, and closed or rotated tables.
+
+### DR-017: The bill is live until paid, then recorded (Phase 5)
+- **Choice:**
+  - While a session is open, its bill (lines, total, shares) is computed on every read from the orders that were not rejected or cancelled. Prices were already fixed at placement (Phase 3). There is no tax (planning default).
+  - Marking it paid locks the session row and requires every order to be served, rejected or cancelled (`409 ORDERS_IN_PROGRESS` otherwise). It then records the total and each share (`bill_shares`), closes the session, withdraws open waiter calls and emits `BillPaid`, all in one transaction.
+  - Diners may keep ordering after asking for the bill; the bill updates.
+  - Marking paid again returns the paid bill (`Idempotent-Replayed: true`).
+- **Alternative:** freeze the bill when it is requested, and block or re-request on later orders.
+- **Why:** one source of truth (the orders) and no stale totals. The lock already used by order placement (DR-012) makes "paid" and "a new order" mutually exclusive: an order racing the payment is either on the bill (and payment waits for it to be served) or refused, with its stock released.
+- **Cost:** every bill read runs a few queries. Bills are read on demand, not in a hot loop.
+- **Tested:**
+  - The full flow, with the shares recorded and the session closed.
+  - Payment refused while an order is in progress; void orders left out.
+  - Nothing to bill.
+  - Six parallel "paid" clicks give one payment and one event.
+  - An order racing the payment.
+  - Roles and tenant isolation.
+
+### DR-018: Split arithmetic in whole paise, leftovers to the first shares (Phase 5)
+- **Choice:** splits are `NONE` (one share), `EQUAL` (2–50 shares) or `BY_ITEMS`.
+  - `BY_ITEMS`: each diner pays for what they ordered, unless a line is assigned to other diners, who share it equally.
+  - Leftover paise from a division go one each to the first shares: for items, to the sharers who joined the table first.
+  - Diners are shown as "Diner 1, 2, …" in join order, never by email.
+  - Any diner at the table, a waiter or the owner may set the split; the last change wins.
+- **Alternative:** fractional amounts with rounding at display; or banker's rounding.
+- **Why:** money is integer paise everywhere (DR-008), so the shares must add up to the total exactly. A deterministic rule means every screen shows the same amounts. Labels keep diners' emails private (organisation PII rule).
+- **Tested:** unit tests for each mode, the leftovers and strangers; a randomised check over 2,000 generated bills that shares always add up to the total and equal shares differ by at most one paisa; HTTP tests for each split and for invalid splits.

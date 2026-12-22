@@ -10,6 +10,8 @@ import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
 import com.tabletap.common.events.identity.OtpRequested;
 import com.tabletap.common.events.identity.RestaurantRegistered;
 import com.tabletap.common.events.identity.StaffInvited;
+import com.tabletap.common.events.ordering.BillPaid;
+import com.tabletap.common.events.ordering.BillRequested;
 import com.tabletap.common.events.ordering.OrderPlaced;
 import com.tabletap.common.events.ordering.OrderStatusChanged;
 import com.tabletap.common.events.ordering.WaiterCallAcknowledged;
@@ -29,7 +31,9 @@ public final class KnownEvents {
             OrderPlaced.class,
             OrderStatusChanged.class,
             WaiterCalled.class,
-            WaiterCallAcknowledged.class);
+            WaiterCallAcknowledged.class,
+            BillRequested.class,
+            BillPaid.class);
 
     private static final Map<String, Class<? extends DomainEvent>> BY_KEY = ALL.stream()
             .collect(Collectors.toUnmodifiableMap(KnownEvents::key, Function.identity()));

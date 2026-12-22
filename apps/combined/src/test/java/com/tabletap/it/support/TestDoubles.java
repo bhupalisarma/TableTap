@@ -6,6 +6,8 @@ import org.springframework.context.annotation.Primary;
 
 import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
 import com.tabletap.common.events.identity.RestaurantRegistered;
+import com.tabletap.common.events.ordering.BillPaid;
+import com.tabletap.common.events.ordering.BillRequested;
 import com.tabletap.common.events.ordering.OrderPlaced;
 import com.tabletap.common.events.ordering.OrderStatusChanged;
 import com.tabletap.common.events.ordering.WaiterCalled;
@@ -43,5 +45,15 @@ public class TestDoubles {
     @Bean
     RecordingEventHandler<WaiterCalled> waiterCalledRecorder() {
         return new RecordingEventHandler<>(WaiterCalled.class);
+    }
+
+    @Bean
+    RecordingEventHandler<BillRequested> billRequestedRecorder() {
+        return new RecordingEventHandler<>(BillRequested.class);
+    }
+
+    @Bean
+    RecordingEventHandler<BillPaid> billPaidRecorder() {
+        return new RecordingEventHandler<>(BillPaid.class);
     }
 }

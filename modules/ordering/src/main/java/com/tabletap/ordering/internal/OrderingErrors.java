@@ -34,6 +34,19 @@ public final class OrderingErrors {
                 "The session has orders; it closes when its bill is paid");
     }
 
+    public static ApiException nothingToBill() {
+        return new ApiException(HttpStatus.CONFLICT, "NOTHING_TO_BILL", "There is nothing to pay for at this table yet");
+    }
+
+    public static ApiException ordersInProgress(long count) {
+        return new ApiException(HttpStatus.CONFLICT, "ORDERS_IN_PROGRESS",
+                count + " order(s) at this table are not served yet; serve, reject or cancel them before payment");
+    }
+
+    public static ApiException invalidSplit(String message) {
+        return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_SPLIT", message);
+    }
+
     public static ApiException waiterCallNotFound() {
         return new ApiException(HttpStatus.NOT_FOUND, "WAITER_CALL_NOT_FOUND", "Waiter call not found");
     }

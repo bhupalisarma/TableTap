@@ -166,6 +166,13 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 | `GET /api/v1/diner/waiter-calls/open` | diner | The table's open call (204 if none) |
 | `GET /api/v1/waiter-calls?status=OPEN`, `POST /api/v1/waiter-calls/{id}/acknowledge` | waiter, owner | See and acknowledge calls |
 
+| `GET /api/v1/diner/bill` | diner | The table's bill: lines, total, orders in progress, split and shares (your share has `me: true`) |
+| `POST /api/v1/diner/bill/request` | diner | Ask for the bill (the waiters are alerted once) |
+| `PUT /api/v1/diner/bill/split` | diner | `{"mode":"NONE"}`, `{"mode":"EQUAL","ways":3}` or `{"mode":"BY_ITEMS","sharedBy":[{"orderItemId":12,"dinerIds":["…","…"]}]}` |
+| `GET /api/v1/bills?status=OPEN&requested=true` | waiter, owner | Bills, oldest first |
+| `GET /api/v1/table-sessions/{id}/bill`, `PUT …/bill/split` | waiter, owner | See a table's bill; set its split |
+| `POST /api/v1/table-sessions/{id}/bill/paid` | waiter, owner | Record payment at the counter (no payment integration); every order must be served, rejected or cancelled; closes the session; safe to repeat |
+
 Diner ordering calls answer `403 TABLE_ACCESS_REVOKED` once the table's QR code has been rotated (or the table removed), and `409 TABLE_SESSION_CLOSED` once the diner's session has closed; in both cases the diner scans the table's code and signs in again.
 | `GET /.well-known/jwks.json` | public | Public keys for verifying access tokens |
 | `GET /actuator/health/liveness`, `/readiness` | public | Health probes |
@@ -183,8 +190,8 @@ const client = new Client({ brokerURL: "wss://<api>/ws", connectHeaders: { Autho
 | Topic | Who may subscribe | Messages |
 |---|---|---|
 | `/topic/restaurants/{restaurantId}/kitchen` | kitchen, owner | `ORDER_PLACED`, `ORDER_STATUS_CHANGED` |
-| `/topic/restaurants/{restaurantId}/waiters` | waiter, owner | the above, plus `WAITER_CALLED`, `WAITER_CALL_ACKNOWLEDGED` |
-| `/topic/restaurants/{restaurantId}/tables/{tableId}` | that table's diners, waiter, owner | the table's order and waiter-call messages |
+| `/topic/restaurants/{restaurantId}/waiters` | waiter, owner | the above, plus `WAITER_CALLED`, `WAITER_CALL_ACKNOWLEDGED`, `BILL_REQUESTED`, `BILL_PAID` |
+| `/topic/restaurants/{restaurantId}/tables/{tableId}` | that table's diners, waiter, owner | the table's order, waiter-call and bill messages |
 | `/topic/restaurants/{restaurantId}/menu` | anyone at the restaurant | `ITEM_AVAILABILITY_CHANGED` |
 
 Each message is `{ "type", "eventId", "occurredAt", "data" }`. Delivery is at least once, so ignore an `eventId` you have already seen. Messages are not replayed: after reconnecting, reload state over REST. Messages stop when the token expires, so reconnect with a refreshed token. A refused CONNECT or SUBSCRIBE closes the connection with a STOMP `ERROR` frame. Clients cannot send messages.

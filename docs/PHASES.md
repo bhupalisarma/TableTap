@@ -96,6 +96,58 @@ The owner approved working through Phases 3, 4 and 5 without stopping, on these 
 
 Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first use, for the same reason as U10. Without this, the WebSocket delivery was missing, because it was created after the broadcaster.
 
+### Phase 5
+
+**U18. Is the bill frozen when it is requested?**
+- Chosen: no. It stays live until paid; diners may still order (DR-017).
+- Why: one source of truth, and a late dessert simply appears on the bill. Freezing would need re-requests and stale-total handling.
+
+**U19. When can a bill be marked paid?**
+- Chosen: only when every order is served, rejected or cancelled (`ORDERS_IN_PROGRESS` otherwise).
+- Why: an order still cooking could otherwise be paid for and then cancelled, or left off the record. The waiter serves or cancels it first.
+
+**U20. Who sets the split, and how are diners identified?**
+- Chosen: any diner at the table, a waiter or the owner, with the last change winning. Diners are "Diner n" in join order.
+- Why: the brief says "split equally or by items" without an owner. Showing emails would expose other diners' personal data (organisation PII rule).
+
+**U21. How are leftover paise handled?**
+- Chosen: one each to the first shares, or to the earliest-joined sharer of an item (DR-018).
+- Why: exact totals in integer paise, and the same amounts on every screen.
+
+**U22. Must a diner request the bill before it can be paid?**
+- Chosen: no. The waiter can mark it paid directly (a table may just walk to the counter).
+- Why: the brief only requires the waiter to mark it paid. Repeating "paid" is safe and returns the paid bill.
+
+**U23. What is the range for an equal split?**
+- Chosen: 2–50 ways, independent of the number of signed-in diners.
+- Why: not everyone at a table signs in. 50 is a sanity bound (a chosen value).
+
+
+
+## Phase 5: Billing (done unattended; awaiting review)
+
+### Built
+- **Bill (DR-017):**
+  - Live from the session's billable orders: lines with who ordered them, the total, orders still in progress, and the shares.
+  - Diners ask for the bill (`BillRequested`, alerting the waiters once) and choose a split. Waiters and owners see the bill, list bills (filtered to requested or by status) and can also set the split.
+- **Splits (DR-018):** whole table, equal (2–50 ways), or by items with shared lines; leftover paise go deterministically to the first shares.
+- **Paid at the counter:** waiters and owners only; there is no payment integration.
+  - Requires every order to be served, rejected or cancelled.
+  - Records the total and the shares, closes the session (which withdraws open waiter calls) and emits `BillPaid`.
+  - Repeating it is safe.
+  - After payment, the diners' tokens can't order or change the split; they can still see the paid bill.
+- **Live:** `BILL_REQUESTED` and `BILL_PAID` are pushed to the waiters and the table.
+- **Tests:** 279 in total, all passing without Docker. New:
+  - Split unit tests, including a randomised check that shares always add up to the total.
+  - Billing over HTTP: full flow; repeated parallel payment; payment waits for orders in progress and leaves out void orders; nothing to bill; invalid splits; staff split and list; roles; tenant isolation; an order racing the payment.
+  - A realtime test for the bill pushes.
+- **Test reliability:** the first full Phase 5 run had two timing failures in tests, not in the product. The billing test counted events before the outbox relay had delivered them, so it now waits for them. The expiry test had a 1–2 s token window that a loaded run could overrun, so it now waits until the actual expiry plus a margin, and also fails if a push is ever duplicated. The full suite then passed twice in a row.
+
+### Decisions
+- DR-017 and DR-018 in `docs/DESIGN.md`, plus U18–U23 above.
+
+### Deviations from the brief
+- None. The brief's `bills` and `bill_shares` tables are joined by `bill_item_assignments`, which stores who shares which item for by-item splits.
 
 ## Phase 4: Realtime (done unattended; awaiting review)
 

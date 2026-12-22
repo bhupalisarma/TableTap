@@ -93,6 +93,30 @@ class RealtimeTest extends ApiTestBase {
     }
 
     @Test
+    void waitersAndTheTableHearAboutTheBill() {
+        String diner = seatDiner(table);
+        String orderId = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
+        for (String step : List.of("ACCEPTED", "PREPARING", "READY")) {
+            moveOrder(kitchen, orderId, step);
+        }
+        moveOrder(waiter, orderId, "SERVED");
+        BlockingQueue<JsonNode> waiterFeed = connect(waiter.accessToken()).subscribe(waitersTopic());
+        BlockingQueue<JsonNode> tableFeed = connect(diner).subscribe(tableTopic(table.id()));
+        settle();
+
+        api.post("/api/v1/diner/bill/request", Map.of(), diner);
+        JsonNode requested = next(waiterFeed, "BILL_REQUESTED", WAIT);
+        assertThat(requested).isNotNull();
+        assertThat(requested.get("data").get("tableLabel").asString()).isEqualTo("T3");
+        assertThat(requested.get("data").get("totalPaise").asLong()).isEqualTo(20_000);
+
+        String session = api.get("/api/v1/diner/session", diner).body().get("session").get("id").asString();
+        api.post("/api/v1/table-sessions/" + session + "/bill/paid", Map.of(), waiter.accessToken());
+        assertThat(next(tableFeed, "BILL_PAID", WAIT)).isNotNull();
+        assertThat(next(waiterFeed, "BILL_PAID", WAIT)).isNotNull();
+    }
+
+    @Test
     void eachTableHearsOnlyItsOwnOrders() {
         Table other = createTable(owner, "T4");
         String dinerHere = seatDiner(table);
@@ -175,17 +199,25 @@ class RealtimeTest extends ApiTestBase {
 
     @Test
     void anExpiredConnectionStopsReceiving() throws InterruptedException {
-        String shortLived = mint(kitchen, Instant.now().plusSeconds(2));
-        BlockingQueue<JsonNode> feed = connect(shortLived).subscribe(kitchenTopic());
+        Instant expiresAt = Instant.now().plusSeconds(3);
+        BlockingQueue<JsonNode> feed = connect(mint(kitchen, expiresAt)).subscribe(kitchenTopic());
         String diner = seatDiner(table);
         settle();
-        placeOrder(diner, newKey(), List.of(line(dal, 1)));
-        assertThat(next(feed, "ORDER_PLACED", WAIT)).as("delivered while valid").isNotNull();
+        String first = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
+        JsonNode delivered = next(feed, "ORDER_PLACED", WAIT);
+        assertThat(delivered).as("delivered while valid").isNotNull();
+        assertThat(delivered.get("data").get("orderId").asString()).isEqualTo(first);
 
-        Thread.sleep(2_500);
-        placeOrder(diner, newKey(), List.of(line(dal, 1)));
+        long untilExpired = java.time.Duration.between(Instant.now(), expiresAt).toMillis() + 1_000;
+        if (untilExpired > 0) {
+            Thread.sleep(untilExpired);
+        }
+        String second = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
 
-        assertThat(next(feed, "ORDER_PLACED", 1_500)).as("dropped after expiry").isNull();
+        List<JsonNode> afterExpiry = StompTestClient.drain(feed, 1_500);
+        assertThat(afterExpiry).as("dropped after expiry")
+                .noneMatch(m -> second.equals(m.get("data").get("orderId").asString()));
+        assertThat(afterExpiry).as("no duplicate pushes").isEmpty();
     }
 
     @Test

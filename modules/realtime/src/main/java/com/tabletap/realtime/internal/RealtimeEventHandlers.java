@@ -10,6 +10,8 @@ import com.tabletap.common.events.DomainEvent;
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventHandler;
 import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
+import com.tabletap.common.events.ordering.BillPaid;
+import com.tabletap.common.events.ordering.BillRequested;
 import com.tabletap.common.events.ordering.OrderPlaced;
 import com.tabletap.common.events.ordering.OrderStatusChanged;
 import com.tabletap.common.events.ordering.WaiterCallAcknowledged;
@@ -26,6 +28,7 @@ import com.tabletap.realtime.RealtimeModule;
  * <ul>
  * <li>orders placed or changed: kitchen, waiters and the order's table</li>
  * <li>waiter called or acknowledged: waiters and the table</li>
+ * <li>bill requested or paid: waiters and the table</li>
  * <li>an item's availability: everyone at the restaurant (menu topic)</li>
  * </ul>
  */
@@ -56,6 +59,18 @@ class RealtimeEventHandlers {
     EventHandler<WaiterCallAcknowledged> pushWaiterCallAcknowledged(Pusher pusher) {
         return pusher.handler(WaiterCallAcknowledged.class, "realtime.waiter-call-acknowledged",
                 "WAITER_CALL_ACKNOWLEDGED",
+                e -> List.of(RealtimeTopic.waiters(tenant(e)), RealtimeTopic.table(tenant(e), e.payload().tableId())));
+    }
+
+    @Bean
+    EventHandler<BillRequested> pushBillRequested(Pusher pusher) {
+        return pusher.handler(BillRequested.class, "realtime.bill-requested", "BILL_REQUESTED",
+                e -> List.of(RealtimeTopic.waiters(tenant(e)), RealtimeTopic.table(tenant(e), e.payload().tableId())));
+    }
+
+    @Bean
+    EventHandler<BillPaid> pushBillPaid(Pusher pusher) {
+        return pusher.handler(BillPaid.class, "realtime.bill-paid", "BILL_PAID",
                 e -> List.of(RealtimeTopic.waiters(tenant(e)), RealtimeTopic.table(tenant(e), e.payload().tableId())));
     }
 

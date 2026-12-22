@@ -129,6 +129,19 @@ public class TableSessions {
         return session;
     }
 
+    /** Locks the session against orders and other billing changes until the transaction ends. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public TableSession lockForBilling(RestaurantId restaurantId, UUID sessionId) {
+        return sessions.findForUpdate(sessionId, restaurantId.value()).orElseThrow(OrderingErrors::sessionNotFound);
+    }
+
+    /** Closes a session whose bill was just paid, in the payment's transaction (session locked by the caller). */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void closeAfterPayment(AuthenticatedUser staff, TableSession lockedSession) {
+        lockedSession.close(staff, clock.instant());
+        cancelOpenWaiterCalls(lockedSession.id());
+    }
+
     /** A closed table needs no waiter: its unanswered calls are withdrawn (no event; screens drop them). */
     void cancelOpenWaiterCalls(UUID sessionId) {
         jdbc.update("update ordering.waiter_calls set status = 'CANCELLED' where session_id = ? and status = 'OPEN'",
