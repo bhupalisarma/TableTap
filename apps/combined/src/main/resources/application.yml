@@ -55,6 +55,8 @@ tabletap:
       private-key: ${JWT_PRIVATE_KEY:}       # PKCS#8 PEM; required unless dev-secrets is on
     otp:
       hmac-secret: ${OTP_HMAC_SECRET:}       # >= 32 characters; required unless dev-secrets is on
+  catalog:
+    frontend-base-url: ${FRONTEND_BASE_URL:}  # QR codes encode <this>/t/<token>
   notification:
     sender: smtp                             # SMTP settings: SPRING_MAIL_HOST, _PORT, _USERNAME, _PASSWORD
     from: ${EMAIL_FROM:}

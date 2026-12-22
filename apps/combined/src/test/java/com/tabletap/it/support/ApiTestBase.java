@@ -1,7 +1,9 @@
 package com.tabletap.it.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
@@ -30,12 +32,13 @@ public abstract class ApiTestBase {
     protected RecordingEmailSender emails;
 
     @Autowired
-    protected StubTableDirectory tables;
-
-    @Autowired
     protected JdbcTemplate jdbc;
 
     protected TestApi api;
+
+    /** A table as its owner sees it. */
+    public record Table(UUID id, String label, String token) {
+    }
 
     /** A signed-in staff member. */
     public record Staff(String email, UUID userId, RestaurantId restaurantId, String accessToken, String refreshToken) {
@@ -55,7 +58,42 @@ public abstract class ApiTestBase {
         TestApi.Response response = api.post("/api/v1/auth/signup", Map.of("email", email, "password", PASSWORD,
                 "displayName", "Asha Owner", "restaurantName", "Spice Route"), null);
         assertThat(response.status()).as(response.body().toString()).isEqualTo(201);
-        return toStaff(email, response);
+        Staff owner = toStaff(email, response);
+        awaitRestaurantReady(owner);
+        return owner;
+    }
+
+    /**
+     * The catalog creates the restaurant from identity's RestaurantRegistered event, so for a moment
+     * after sign-up its endpoints answer RESTAURANT_NOT_READY. Clients retry; so do tests.
+     */
+    protected void awaitRestaurantReady(Staff owner) {
+        await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(20))
+                .until(() -> api.get("/api/v1/restaurant", owner.accessToken()).status() == 200);
+    }
+
+    protected Table createTable(Staff owner, String label) {
+        TestApi.Response created = api.post("/api/v1/tables", Map.of("label", label), owner.accessToken());
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(201);
+        return new Table(UUID.fromString(created.text("id")), label, created.text("qrToken"));
+    }
+
+    protected UUID createCategory(Staff owner, String name) {
+        TestApi.Response created = api.post("/api/v1/menu/categories", Map.of("name", name), owner.accessToken());
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(201);
+        return UUID.fromString(created.text("id"));
+    }
+
+    /** @param stock null for an item whose stock is not tracked */
+    protected UUID createItem(Staff owner, UUID categoryId, String name, long pricePaise, Integer stock) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("categoryId", categoryId.toString(), "name", name,
+                "pricePaise", pricePaise));
+        if (stock != null) {
+            body.put("stock", stock);
+        }
+        TestApi.Response created = api.post("/api/v1/menu/items", body, owner.accessToken());
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(201);
+        return UUID.fromString(created.text("id"));
     }
 
     /** Invites, reads the emailed link, accepts: the full path a real staff member takes. */

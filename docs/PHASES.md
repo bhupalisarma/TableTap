@@ -1,5 +1,51 @@
 # Phase log
 
+## Phase 2: Catalog (approved 2026-12-22)
+
+### Built
+- **Restaurants:** created from identity's `RestaurantRegistered` event by an idempotent consumer. Staff can read their restaurant and owners can rename it. For a moment after sign-up the endpoints answer `409 RESTAURANT_NOT_READY` (DR-010).
+- **Tables:**
+  - The owner can add, relabel and remove tables. Labels are unique per restaurant, ignoring case, among active tables.
+  - Each table has a QR token of 128 random bits. Rotation makes the old printed codes stop working at once, and removing a table does the same.
+  - QR codes are served as PNGs (ZXing core, written with the JDK's ImageIO), encoding `<FRONTEND_BASE_URL>/t/<token>`; a test decodes them.
+  - Waiters and kitchen staff can list tables but never see the tokens.
+  - A rate-limited public lookup gives the restaurant name and table label for the QR landing page.
+- **`TableDirectory` is implemented,** so diner sign-in works end to end. The Phase 1 stub and its 503 path in the running app are gone, and the identity tests now use real tables.
+- **Menu:**
+  - Sections (only empty ones can be removed) and items with prices in paise. Names are unique per restaurant, ignoring case.
+  - The owner can switch an item on or off and remove items; removed items are archived, so orders that reference them keep their meaning.
+  - Item details, availability and stock are separate endpoints, so editing one can never overwrite another.
+- **Stock:**
+  - Optional per item. The owner can set it, adjust it relatively (safe while orders come in), or stop tracking it.
+  - The `catalog.api.StockReservations` contract (DR-007) is for ordering in Phase 3. Reservation is atomic and all or nothing, safe under concurrency, idempotent per reservation ID, and has an idempotent release.
+- **Availability events:** `ItemAvailabilityChanged` (reasons MANUAL, SOLD_OUT, RESTOCKED, REMOVED) is published through catalog's outbox (DR-008). It fires only when orderability actually changes.
+- **Diner menu:** `GET /api/v1/menu`, for diners and staff. It is cached in Caffeine under keys that include the menu version, so a change is visible on the next read (DR-006). It shows whether each item can be ordered, never stock counts, and hides empty sections.
+- **Tests:** 201 in total, all passing without Docker.
+  - Integration tests cover tables and QR codes, the menu and caching, stock reservations, and tenant isolation for every catalog endpoint group, plus reservations across restaurants.
+  - Stock reservation tests cover: 40 parallel orders on 10 portions, idempotent duplicates in parallel, all or nothing, no deadlocks, owner edits during orders, and release and restock.
+  - Unit tests cover the orderability rule, token format, QR sizes, and frontend URL validation.
+
+### Decisions
+Recorded in `docs/DESIGN.md`:
+- DR-006: menu cache invalidated by version.
+- DR-007: stock reserved through a catalog contract.
+- DR-008: catalog uses the outbox too.
+- DR-009: QR tokens stored in plaintext.
+- DR-010: the restaurant appears in catalog shortly after sign-up.
+
+Also:
+- **Identity's outbox injection** is now explicit (`@Qualifier`), not matched by parameter name, since there are two outboxes.
+- **Menu editing is owner-only,** except availability (see the approval note below).
+- **Existing diner tokens survive a QR rotation** (until their 3 h expiry). Table sessions in Phase 3 decide who may still order.
+
+### Deviations from the brief (for approval)
+1. The outbox is also used in catalog, which the brief lists only for ordering and identity (DR-008).
+2. The catalog side of stock reservation is built in Phase 2, not Phase 3, because stock lives in catalog. Phase 3 wires ordering to it.
+3. A public, rate-limited endpoint `GET /api/v1/public/tables/{token}` was added for the QR landing page. It isn't in the brief's flows but supports flow 1 ("scan → /t/{tableToken}").
+
+Approval: deviations 1–3 and DR-006 to DR-010 were approved, with one addition made before the commit: KITCHEN staff may switch an item's availability (sold out / back on), and nothing else on the menu. `KitchenAvailabilityTest` proves the kitchen can toggle availability, gets 403 on details, price, stock, removal and sections, and can't reach another restaurant's items; waiters and diners can't toggle at all.
+
+
 ## Phase 1: Identity (approved 2026-12-22)
 
 Agreed before starting:

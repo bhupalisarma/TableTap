@@ -16,6 +16,9 @@ tabletap:
       invitation-per-ip: { capacity: 10000, period: 1m }
       otp-request-per-ip: { capacity: 10000, period: 1m }
       otp-verify-per-ip: { capacity: 10000, period: 1m }
+  catalog:
+    frontend-base-url: http://localhost:5173
+    table-lookups-per-ip-per-minute: 10000
   notification:
     sender: console
     from: no-reply@tabletap.test

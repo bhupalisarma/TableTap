@@ -3,11 +3,9 @@ package com.tabletap.it.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
-import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.it.support.ApiTestBase;
 import com.tabletap.it.support.TestApi;
 
@@ -35,11 +33,13 @@ class RateLimitTest extends ApiTestBase {
     @Test
     void otpRequestsAreLimitedPerEmail() {
         String email = uniqueEmail("diner");
+        Staff owner = signUpOwner();
         int accepted = 0;
         TestApi.Response last = null;
         for (int i = 0; i < 6; i++) {
-            // A fresh table each time sidesteps the per-restaurant resend cooldown; the per-email limit (5/hour) remains.
-            String tableToken = tables.addTable(RestaurantId.of(UUID.randomUUID()), "T");
+            // A fresh restaurant each time sidesteps the per-restaurant resend cooldown; the per-email limit
+            // (5 an hour) applies across restaurants.
+            String tableToken = createTable(i == 0 ? owner : signUpOwner(), "T").token();
             last = api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
             if (last.status() == 202) {
                 accepted++;

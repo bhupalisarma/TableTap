@@ -7,5 +7,9 @@ tabletap:
       initial-backoff: 200ms
       backoff-multiplier: 2.0
       worker-threads: 4
-    # Caches are declared here as modules need them (menu cache in Phase 2).
-    caches: {}
+    caches:
+      # Diner-facing menu per restaurant. Keys include the menu version, so changes never serve stale
+      # entries; the TTL only frees superseded versions.
+      menu:
+        ttl: 10m
+        maximum-size: 10000

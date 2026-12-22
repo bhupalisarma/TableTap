@@ -10,6 +10,8 @@ tabletap:
     allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}
   identity:
     dev-secrets: true          # throwaway JWT key / OTP secret if none is set
+  catalog:
+    frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:5173}
   notification:
     sender: ${EMAIL_SENDER:console}   # prints emails (including codes) to the log
     from: ${EMAIL_FROM:no-reply@tabletap.local}

@@ -61,3 +61,49 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Why:** duplicates from the bus or the relay are ignored by the processed-events check. The remaining gap is narrow: the email is sent, then the process crashes before its row commits, so the retry sends it again. Sending twice is the safer failure for a sign-in code or an invitation; losing an email would block the user.
 - **Cost:** after a crash at that exact moment, a recipient may get the same code or invitation twice. Both are harmless: they are the same code or link, which is still single use.
 - **Revisit if** the email provider supports idempotency keys. Passing the event ID as that key would remove the duplicate entirely.
+
+### DR-006: Menu cache invalidated by version, not by eviction (Phase 2)
+- **Choice:** each restaurant has a `menu_version`, incremented in the same transaction as any change a diner could see (item details, availability, sold out or restocked, sections, the restaurant's name). The cached menu's key includes the version. A read fetches the version by primary key, then the menu for that version from the cache, loading it on a miss.
+- **Alternative:** evict the cached menu after each change commits (the usual `@CacheEvict`).
+- **Why:** evict-after-commit has a race. A reader that loaded the old menu just before the commit can store it after the eviction, and the stale menu is then served until the TTL expires. With versioned keys, a commit makes the old entry unreachable at that moment, and a late write can only land under a key nobody asks for again. The same scheme works unchanged with Redis in microservices mode: Redis would need a key scan to evict all of a restaurant's entries, and this needs none.
+- **Cost:** one primary-key query per menu read. Superseded entries take memory until their TTL (10 min) frees them. Stock changes that don't change orderability don't bump the version, because diners never see counts; so the cache survives a busy service.
+- **Tested:** a change made behind the application's back is not visible (the cache is in use); the same change through the API is visible on the next read.
+
+### DR-007: Stock lives in the catalog and is reserved through a catalog contract (Phase 2)
+- **Choice:** stock is a column of `menu_items`. Ordering (Phase 3) reserves and releases through `catalog.api.StockReservations`, never by touching catalog's tables.
+- **How it stays correct:**
+  - **No overselling:** each limited item is decremented with one conditional `UPDATE ... WHERE stock >= quantity`, backed by `check (stock >= 0)`.
+  - **All or nothing:** a multi-item order is one transaction; one short line rolls back the rest.
+  - **No deadlocks:** an order's items are updated in ID order.
+  - **Idempotent:** keyed by the reservation ID. A duplicate call waits on the ID's primary key, then returns the first call's result. Release puts stock back once.
+  - **Owner edits can't overwrite a decrement:** the entity maps `stock` as read-only, and owner changes lock the item row.
+- **Alternative:** ordering keeps its own copy of the stock, fed by events. This is eventually consistent, so it could oversell between an event and its delivery, and it would need compensation.
+- **Why:** the brief requires a single conditional update, which only works where the stock lives. One owner per piece of data also respects the module boundary rule.
+- **Cost:** in microservices mode, placing an order makes a synchronous call to catalog. Phase 6 adds timeouts, retries and circuit breakers to it; idempotency makes the retries safe.
+- **Tested:**
+  - Parallel orders against limited stock: exactly the stock is sold.
+  - Parallel duplicate reservation IDs reserve once.
+  - Opposite line orders don't deadlock.
+  - Owner edits during orders lose no decrement.
+  - A multi-item order is all or nothing.
+
+### DR-008: Catalog also uses the transactional outbox (Phase 2)
+- **Choice:** `ItemAvailabilityChanged` goes through catalog's own outbox, like identity's events.
+- **Alternative:** publish directly after commit. The brief requires the outbox only in ordering and identity.
+- **Why:** a "sold out" event lost to a crash would leave diners' screens showing an item that can't be ordered. The outbox already exists in common, so using it costs one table.
+- **Cost:** a small relay delay (not yet measured), and one table.
+
+### DR-009: QR tokens stored in plaintext (Phase 2)
+- **Choice:** `tables.qr_token` holds the token itself, with a unique index. Tokens are 128 random bits.
+- **Alternative:** store only a hash, as is done for refresh tokens.
+- **Why:** owners must be able to download and reprint a table's QR code at any time, so the token must be recoverable. The token is also printed on a card on the table. It is a locator, not a credential: diners still have to verify their email, and a diner token only lets someone order at that table.
+- **Cost:** someone with read access to the database could start diner sign-ins at any table. Mitigations:
+  - Rotation (old codes stop working at once).
+  - Rate limits on the code request and on the public table lookup.
+  - Waiters and kitchen staff never receive tokens; only owners do.
+
+### DR-010: The restaurant appears in catalog shortly after sign-up (Phase 2)
+- **Choice:** catalog creates the restaurant from identity's `RestaurantRegistered` event. Until that has happened, catalog endpoints answer `409 RESTAURANT_NOT_READY` and the client retries.
+- **Alternative:** sign-up calls catalog synchronously, or catalog creates the restaurant lazily on first use.
+- **Why:** one module owns each table, and there is no distributed transaction across services. In combined mode the outbox relay is woken on commit, so the delay is short; it has not been measured yet (Phase 8). Lazy creation wouldn't know the restaurant's name.
+- **Cost:** clients must handle one retryable error code right after sign-up. The tests do so (`awaitRestaurantReady`).

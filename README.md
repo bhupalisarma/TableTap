@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phase 1 (identity) is complete and awaiting approval: staff accounts, JWTs, invitations, diner email sign-in and rate limits. Menus, tables and ordering come in later phases.
+**Status:** Phase 2 (catalog) is complete: restaurants, tables with QR codes, the menu with availability and stock, and the cached diner menu. Phase 1 (identity) is done. Ordering, realtime updates and billing come in later phases.
 
 ## Versions
 
@@ -41,13 +41,13 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 | ArchUnit | 1.5.1 | |
 | Bucket4j | 8.23.0 | Rate limiting (`bucket4j_jdk17-core`) |
 | Nimbus JOSE + JWT | 10.9.1 | Brought in by Spring Security's OAuth2 resource server |
+| ZXing | 3.6.0 | QR codes (`core` only; PNG output uses the JDK) |
 | GitHub Actions | checkout v7, setup-java v6, upload-artifact v7 | |
 
 ### Chosen now, added in a later phase
 
 | Item | Version | Phase |
 |---|---|---|
-| ZXing | 3.6.0 | 2 |
 | Spring Cloud (Gateway) | 2026.0.1 | 6 (built against Boot 4.2.1) |
 | Spring AMQP | 4.2.1 | 6 (Boot BOM) |
 | Lettuce (Redis) | 7.8.0 | 6 (Boot BOM) |
@@ -115,7 +115,7 @@ The app does not start unless a run-mode profile is active, and it says so in th
 | `OTP_HMAC_SECRET` | in `prod` | At least 32 characters; keys the hashes of diner sign-in codes. Generated in `local` when unset |
 | `JWT_ISSUER` | no | `iss` claim, default `tabletap` |
 | `FRONTEND_ORIGIN` | in `prod` | Origin allowed by CORS. Defaults to `http://localhost:5173` in `local` |
-| `FRONTEND_BASE_URL` | in `prod` | Web app URL, used in invitation links. Defaults to `http://localhost:5173` in `local` |
+| `FRONTEND_BASE_URL` | in `prod` | Web app URL, used in invitation links and table QR codes (`<url>/t/<token>`). Must be http(s). Defaults to `http://localhost:5173` in `local` |
 | `EMAIL_FROM` | in `prod` | Sender address |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | in `prod` | SMTP server of the email provider |
 | `EMAIL_SENDER` | no | `local` only: `console` (default) prints emails, including sign-in codes, to the log. Refused outside `local`/`test` |
@@ -140,7 +140,19 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 | `GET /api/v1/staff/me` | staff | Own profile |
 | `GET /api/v1/staff`, `POST /api/v1/staff/{id}/deactivate` | owner | Staff list (paginated), deactivation |
 | `POST`, `GET /api/v1/staff/invitations`, `DELETE /api/v1/staff/invitations/{id}` | owner | Invite KITCHEN or WAITER, list, revoke |
-| `POST /api/v1/diner/otp`, `/verify` | public | Diner email code for a table; returns a diner token (3 h). Answers `503` until the catalog module resolves table QR tokens (Phase 2) |
+| `POST /api/v1/diner/otp`, `/verify` | public | Diner email code for a table; returns a diner token (3 h) |
+| `GET /api/v1/restaurant` | staff | The caller's restaurant. Answers `409 RESTAURANT_NOT_READY` for a moment after sign-up; retry |
+| `PUT /api/v1/restaurant` | owner | Rename |
+| `POST /api/v1/tables`, `PUT`, `DELETE /api/v1/tables/{id}` | owner | Add, relabel, remove tables |
+| `GET /api/v1/tables`, `/{id}` | staff | Tables (paginated); QR tokens are shown to owners only |
+| `POST /api/v1/tables/{id}/rotate-token` | owner | New QR token; old printed codes stop working |
+| `GET /api/v1/tables/{id}/qr.png?size=512` | owner | Printable QR code (128–1024 px) |
+| `GET /api/v1/public/tables/{token}` | public | Restaurant name and table label for the QR landing page (rate-limited per IP) |
+| `GET /api/v1/menu` | staff, diner | The menu as diners see it, cached; items marked orderable or not, no stock counts |
+| `POST`, `GET /api/v1/menu/categories`, `PUT`, `DELETE /api/v1/menu/categories/{id}` | owner | Menu sections (only empty ones can be removed) |
+| `POST`, `GET /api/v1/menu/items`, `GET`, `PUT`, `DELETE /api/v1/menu/items/{id}` | owner | Items (price in paise), with stock |
+| `PUT /api/v1/menu/items/{id}/availability` | owner, kitchen | Switch an item on or off (the only menu change the kitchen can make) |
+| `PUT`, `DELETE /api/v1/menu/items/{id}/stock`, `POST /api/v1/menu/items/{id}/stock/adjust` | owner | Set the stock, stop tracking it, or add/remove portions relative to the current level |
 | `GET /.well-known/jwks.json` | public | Public keys for verifying access tokens |
 | `GET /actuator/health/liveness`, `/readiness` | public | Health probes |
 

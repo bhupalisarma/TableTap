@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -52,7 +53,7 @@ public class DinerSignInService {
     private final Clock clock;
 
     public DinerSignInService(ObjectProvider<TableDirectory> tables, DinerOtpRepository otps, DinerIdentities identities,
-            OtpCodes codes, AccessTokenIssuer accessTokens, ModuleOutbox identityOutbox, IdentityProperties properties,
+            OtpCodes codes, AccessTokenIssuer accessTokens, @Qualifier("identityOutbox") ModuleOutbox identityOutbox, IdentityProperties properties,
             Clock clock) {
         this.tables = tables;
         this.otps = otps;

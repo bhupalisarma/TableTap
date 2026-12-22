@@ -4,11 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
-import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.it.support.ApiTestBase;
 import com.tabletap.it.support.Concurrently;
 import com.tabletap.it.support.TestApi;
@@ -49,7 +47,7 @@ class IdentityConcurrencyTest extends ApiTestBase {
 
     @Test
     void parallelWrongGuessesCannotExceedTheAttemptLimit() throws Exception {
-        String tableToken = tables.addTable(RestaurantId.of(UUID.randomUUID()), "T1");
+        String tableToken = createTable(signUpOwner(), "T1").token();
         String email = uniqueEmail("diner");
         api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
         String code = emails.awaitOtpCode(email, 1);

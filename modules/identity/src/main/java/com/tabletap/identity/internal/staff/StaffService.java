@@ -3,6 +3,7 @@ package com.tabletap.identity.internal.staff;
 import java.time.Clock;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -39,7 +40,7 @@ public class StaffService {
     private final String dummyHash;
 
     public StaffService(StaffUserRepository staff, PasswordEncoder passwordEncoder, RefreshTokenService refreshTokens,
-            AccessTokenIssuer accessTokens, ModuleOutbox identityOutbox, Clock clock) {
+            AccessTokenIssuer accessTokens, @Qualifier("identityOutbox") ModuleOutbox identityOutbox, Clock clock) {
         this.staff = staff;
         this.passwordEncoder = passwordEncoder;
         this.refreshTokens = refreshTokens;

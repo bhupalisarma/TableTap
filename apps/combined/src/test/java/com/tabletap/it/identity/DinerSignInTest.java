@@ -3,22 +3,31 @@ package com.tabletap.it.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.nimbusds.jwt.SignedJWT;
-import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.it.support.ApiTestBase;
 import com.tabletap.it.support.TestApi;
 
 class DinerSignInTest extends ApiTestBase {
 
-    private final RestaurantId restaurant = RestaurantId.of(UUID.randomUUID());
+    private Staff owner;
+
+    @BeforeEach
+    void setUpRestaurant() {
+        owner = signUpOwner();
+    }
+
+    private String table(String label) {
+        return createTable(owner, label).token();
+    }
 
     @Test
     void dinerGetsATokenForTheirRestaurantAndTable() throws Exception {
-        String tableToken = tables.addTable(restaurant, "T4");
+        Table table = createTable(owner, "T4");
+        String tableToken = table.token();
         String email = uniqueEmail("diner");
 
         TestApi.Response sent = api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
@@ -32,14 +41,14 @@ class DinerSignInTest extends ApiTestBase {
         assertThat(verified.status()).isEqualTo(200);
         assertThat(verified.text("tableLabel")).isEqualTo("T4");
         var claims = SignedJWT.parse(verified.text("accessToken")).getJWTClaimsSet();
-        assertThat(claims.getStringClaim("rid")).isEqualTo(restaurant.toString());
-        assertThat(claims.getStringClaim("tid")).isEqualTo(tables.table(tableToken).tableId().toString());
+        assertThat(claims.getStringClaim("rid")).isEqualTo(owner.restaurantId().toString());
+        assertThat(claims.getStringClaim("tid")).isEqualTo(table.id().toString());
         assertThat(claims.getStringListClaim("roles")).containsExactly("DINER");
     }
 
     @Test
     void codesAreStoredOnlyAsHashes() {
-        String tableToken = tables.addTable(restaurant, "T1");
+        String tableToken = table("T1");
         String email = uniqueEmail("diner");
         api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
         String code = emails.awaitOtpCode(email, 1);
@@ -50,7 +59,7 @@ class DinerSignInTest extends ApiTestBase {
 
     @Test
     void aCodeIsSingleUse() {
-        String tableToken = tables.addTable(restaurant, "T1");
+        String tableToken = table("T1");
         String email = uniqueEmail("diner");
         api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
         String code = emails.awaitOtpCode(email, 1);
@@ -64,7 +73,7 @@ class DinerSignInTest extends ApiTestBase {
 
     @Test
     void fiveWrongGuessesLockTheCodeEvenForTheRightOne() {
-        String tableToken = tables.addTable(restaurant, "T2");
+        String tableToken = table("T2");
         String email = uniqueEmail("diner");
         api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
         String code = emails.awaitOtpCode(email, 1);
@@ -87,7 +96,7 @@ class DinerSignInTest extends ApiTestBase {
 
     @Test
     void resendIsBlockedDuringTheCooldownAndANewCodeReplacesTheOld() throws InterruptedException {
-        String tableToken = tables.addTable(restaurant, "T3");
+        String tableToken = table("T3");
         String email = uniqueEmail("diner");
         Map<String, String> request = Map.of("tableToken", tableToken, "email", email);
         api.post("/api/v1/diner/otp", request, null);
@@ -114,8 +123,8 @@ class DinerSignInTest extends ApiTestBase {
 
     @Test
     void aCodeOnlyWorksAtTheTableItWasRequestedFor() {
-        String table1 = tables.addTable(restaurant, "T1");
-        String table2 = tables.addTable(restaurant, "T2");
+        String table1 = table("T1");
+        String table2 = table("T2");
         String email = uniqueEmail("diner");
         api.post("/api/v1/diner/otp", Map.of("tableToken", table1, "email", email), null);
         String code = emails.awaitOtpCode(email, 1);
@@ -129,7 +138,7 @@ class DinerSignInTest extends ApiTestBase {
     @Test
     void unknownTableTokensAreRejected() {
         TestApi.Response response = api.post("/api/v1/diner/otp",
-                Map.of("tableToken", "tbl_does_not_exist", "email", uniqueEmail("diner")), null);
+                Map.of("tableToken", "t_AAAAAAAAAAAAAAAAAAAAAA", "email", uniqueEmail("diner")), null);
 
         assertThat(response.status()).isEqualTo(404);
         assertThat(response.error()).isEqualTo("TABLE_NOT_FOUND");
@@ -145,8 +154,31 @@ class DinerSignInTest extends ApiTestBase {
     }
 
     @Test
+    void rotatingTheTokenStopsOldQrCodesWorking() {
+        Table table = createTable(owner, "T7");
+        String email = uniqueEmail("diner");
+
+        TestApi.Response rotated = api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(), owner.accessToken());
+        assertThat(rotated.status()).isEqualTo(200);
+
+        assertThat(api.post("/api/v1/diner/otp", Map.of("tableToken", table.token(), "email", email), null).error())
+                .isEqualTo("TABLE_NOT_FOUND");
+        assertThat(signInDiner(rotated.text("qrToken"), email)).isNotBlank();
+    }
+
+    @Test
+    void removedTablesCannotBeJoined() {
+        Table table = createTable(owner, "T8");
+
+        assertThat(api.delete("/api/v1/tables/" + table.id(), owner.accessToken()).status()).isEqualTo(204);
+
+        assertThat(api.post("/api/v1/diner/otp", Map.of("tableToken", table.token(), "email", uniqueEmail("d")), null)
+                .error()).isEqualTo("TABLE_NOT_FOUND");
+    }
+
+    @Test
     void dinerTokensCannotUseStaffEndpoints() {
-        String tableToken = tables.addTable(restaurant, "T9");
+        String tableToken = table("T9");
         String dinerToken = signInDiner(tableToken, uniqueEmail("diner"));
 
         assertThat(api.get("/api/v1/staff/me", dinerToken).status()).isEqualTo(403);

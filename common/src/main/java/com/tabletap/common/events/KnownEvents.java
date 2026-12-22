@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
 import com.tabletap.common.events.identity.OtpRequested;
 import com.tabletap.common.events.identity.RestaurantRegistered;
 import com.tabletap.common.events.identity.StaffInvited;
@@ -19,7 +20,8 @@ public final class KnownEvents {
     public static final List<Class<? extends DomainEvent>> ALL = List.of(
             RestaurantRegistered.class,
             StaffInvited.class,
-            OtpRequested.class);
+            OtpRequested.class,
+            ItemAvailabilityChanged.class);
 
     private static final Map<String, Class<? extends DomainEvent>> BY_KEY = ALL.stream()
             .collect(Collectors.toUnmodifiableMap(KnownEvents::key, Function.identity()));

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -40,7 +41,7 @@ public class InvitationService {
     private final Clock clock;
 
     public InvitationService(StaffInvitationRepository invitations, StaffUserRepository staff, StaffService staffService,
-            PasswordEncoder passwordEncoder, ModuleOutbox identityOutbox, IdentityProperties properties, Clock clock) {
+            PasswordEncoder passwordEncoder, @Qualifier("identityOutbox") ModuleOutbox identityOutbox, IdentityProperties properties, Clock clock) {
         this.invitations = invitations;
         this.staff = staff;
         this.staffService = staffService;
