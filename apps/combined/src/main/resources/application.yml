@@ -1,0 +1,48 @@
+# Shared by every profile. Activate a run mode (combined) plus an environment (local or prod):
+#   SPRING_PROFILES_ACTIVE=combined,local
+# All environment-specific values come from environment variables; see .env.example.
+spring:
+  application:
+    name: tabletap
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      connection-timeout: 5000   # ms (Hikari binds a plain long, not a Duration)
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate   # schema is owned by Flyway migrations, never by Hibernate
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true      # /actuator/health/liveness and /actuator/health/readiness
+      show-details: never
+
+# API docs are off unless a profile turns them on (local only).
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+tabletap:
+  web:
+    allowed-origins: ${FRONTEND_ORIGIN}

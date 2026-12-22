@@ -1,0 +1,11 @@
+# Combined mode: one process, PostgreSQL is the only external dependency.
+tabletap:
+  mode: combined
+  inmemory:
+    events:
+      max-attempts: 4
+      initial-backoff: 200ms
+      backoff-multiplier: 2.0
+      worker-threads: 4
+    # Caches are declared here as modules need them (menu cache in Phase 2).
+    caches: {}

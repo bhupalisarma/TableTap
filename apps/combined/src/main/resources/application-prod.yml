@@ -1,0 +1,5 @@
+# Hosted environment (Render).
+logging:
+  structured:
+    format:
+      console: ecs   # JSON log lines (Elastic Common Schema), including traceId from the MDC

@@ -1,0 +1,10 @@
+# Developer machine. Never enable in production.
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+tabletap:
+  web:
+    allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}

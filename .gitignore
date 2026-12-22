@@ -1,0 +1,37 @@
+# Build output
+target/
+*.class
+
+# Logs (scripts/start-microservices.sh writes here from Phase 6)
+logs/
+*.log
+
+# Local configuration and secrets: commit only .env.example
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# IDEs and editors
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+*.swp
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+*:Zone.Identifier
+
+# Frontend (Phase 7)
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
