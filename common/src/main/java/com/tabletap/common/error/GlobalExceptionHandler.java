@@ -23,6 +23,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import com.tabletap.common.ratelimit.RateLimitExceededException;
 import com.tabletap.common.web.TraceIds;
 
 /** Maps every exception that reaches Spring MVC to an {@link ApiError}. */
@@ -30,6 +31,13 @@ import com.tabletap.common.web.TraceIds;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(RateLimitExceededException.class)
+    ResponseEntity<ApiError> handleRateLimited(RateLimitExceededException ex) {
+        return ResponseEntity.status(ex.status())
+                .header("Retry-After", Long.toString(ex.retryAfterSeconds()))
+                .body(new ApiError(ex.code(), ex.getMessage(), TraceIds.current()));
+    }
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> handleApi(ApiException ex) {

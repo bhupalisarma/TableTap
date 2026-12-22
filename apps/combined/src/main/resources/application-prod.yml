@@ -1,4 +1,7 @@
 # Hosted environment (Render).
+server:
+  forward-headers-strategy: native   # client IP from the proxy's X-Forwarded-For (rate limits)
+
 logging:
   structured:
     format:

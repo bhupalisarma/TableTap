@@ -1,0 +1,155 @@
+package com.tabletap.it.identity;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jwt.SignedJWT;
+import com.tabletap.common.tenant.RestaurantId;
+import com.tabletap.it.support.ApiTestBase;
+import com.tabletap.it.support.TestApi;
+
+class DinerSignInTest extends ApiTestBase {
+
+    private final RestaurantId restaurant = RestaurantId.of(UUID.randomUUID());
+
+    @Test
+    void dinerGetsATokenForTheirRestaurantAndTable() throws Exception {
+        String tableToken = tables.addTable(restaurant, "T4");
+        String email = uniqueEmail("diner");
+
+        TestApi.Response sent = api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
+        assertThat(sent.status()).isEqualTo(202);
+        assertThat(sent.body().get("expiresInSeconds").asLong()).isEqualTo(300);
+        String code = emails.awaitOtpCode(email, 1);
+
+        TestApi.Response verified = api.post("/api/v1/diner/otp/verify",
+                Map.of("tableToken", tableToken, "email", email, "code", code), null);
+
+        assertThat(verified.status()).isEqualTo(200);
+        assertThat(verified.text("tableLabel")).isEqualTo("T4");
+        var claims = SignedJWT.parse(verified.text("accessToken")).getJWTClaimsSet();
+        assertThat(claims.getStringClaim("rid")).isEqualTo(restaurant.toString());
+        assertThat(claims.getStringClaim("tid")).isEqualTo(tables.table(tableToken).tableId().toString());
+        assertThat(claims.getStringListClaim("roles")).containsExactly("DINER");
+    }
+
+    @Test
+    void codesAreStoredOnlyAsHashes() {
+        String tableToken = tables.addTable(restaurant, "T1");
+        String email = uniqueEmail("diner");
+        api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
+        String code = emails.awaitOtpCode(email, 1);
+
+        String stored = jdbc.queryForObject("select code_hash from identity.diner_otps where email = ?", String.class, email);
+        assertThat(stored).doesNotContain(code).hasSize(64);
+    }
+
+    @Test
+    void aCodeIsSingleUse() {
+        String tableToken = tables.addTable(restaurant, "T1");
+        String email = uniqueEmail("diner");
+        api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
+        String code = emails.awaitOtpCode(email, 1);
+        Map<String, String> verify = Map.of("tableToken", tableToken, "email", email, "code", code);
+
+        assertThat(api.post("/api/v1/diner/otp/verify", verify, null).status()).isEqualTo(200);
+        TestApi.Response again = api.post("/api/v1/diner/otp/verify", verify, null);
+        assertThat(again.status()).isEqualTo(400);
+        assertThat(again.error()).isEqualTo("OTP_INVALID");
+    }
+
+    @Test
+    void fiveWrongGuessesLockTheCodeEvenForTheRightOne() {
+        String tableToken = tables.addTable(restaurant, "T2");
+        String email = uniqueEmail("diner");
+        api.post("/api/v1/diner/otp", Map.of("tableToken", tableToken, "email", email), null);
+        String code = emails.awaitOtpCode(email, 1);
+        String wrong = code.equals("000000") ? "111111" : "000000";
+
+        for (int i = 1; i <= 4; i++) {
+            TestApi.Response response = api.post("/api/v1/diner/otp/verify",
+                    Map.of("tableToken", tableToken, "email", email, "code", wrong), null);
+            assertThat(response.error()).as("attempt %d", i).isEqualTo("OTP_INVALID");
+        }
+        TestApi.Response fifth = api.post("/api/v1/diner/otp/verify",
+                Map.of("tableToken", tableToken, "email", email, "code", wrong), null);
+        assertThat(fifth.error()).isEqualTo("OTP_LOCKED");
+
+        TestApi.Response right = api.post("/api/v1/diner/otp/verify",
+                Map.of("tableToken", tableToken, "email", email, "code", code), null);
+        assertThat(right.status()).isEqualTo(400);
+        assertThat(right.error()).isEqualTo("OTP_LOCKED");
+    }
+
+    @Test
+    void resendIsBlockedDuringTheCooldownAndANewCodeReplacesTheOld() throws InterruptedException {
+        String tableToken = tables.addTable(restaurant, "T3");
+        String email = uniqueEmail("diner");
+        Map<String, String> request = Map.of("tableToken", tableToken, "email", email);
+        api.post("/api/v1/diner/otp", request, null);
+        String oldCode = emails.awaitOtpCode(email, 1);
+
+        TestApi.Response tooSoon = api.post("/api/v1/diner/otp", request, null);
+        assertThat(tooSoon.status()).isEqualTo(429);
+        assertThat(tooSoon.error()).isEqualTo("OTP_COOLDOWN");
+        assertThat(tooSoon.headers().firstValue("Retry-After")).isPresent();
+
+        // Wait out the cooldown (2 s in the test profile) without polling: each request also counts
+        // against the per-email limit.
+        Thread.sleep(2_100);
+        assertThat(api.post("/api/v1/diner/otp", request, null).status()).isEqualTo(202);
+        String newCode = emails.awaitOtpCode(email, 2);
+
+        if (!oldCode.equals(newCode)) {
+            assertThat(api.post("/api/v1/diner/otp/verify",
+                    Map.of("tableToken", tableToken, "email", email, "code", oldCode), null).error()).isEqualTo("OTP_INVALID");
+        }
+        assertThat(api.post("/api/v1/diner/otp/verify",
+                Map.of("tableToken", tableToken, "email", email, "code", newCode), null).status()).isEqualTo(200);
+    }
+
+    @Test
+    void aCodeOnlyWorksAtTheTableItWasRequestedFor() {
+        String table1 = tables.addTable(restaurant, "T1");
+        String table2 = tables.addTable(restaurant, "T2");
+        String email = uniqueEmail("diner");
+        api.post("/api/v1/diner/otp", Map.of("tableToken", table1, "email", email), null);
+        String code = emails.awaitOtpCode(email, 1);
+
+        TestApi.Response elsewhere = api.post("/api/v1/diner/otp/verify",
+                Map.of("tableToken", table2, "email", email, "code", code), null);
+
+        assertThat(elsewhere.error()).isEqualTo("OTP_INVALID");
+    }
+
+    @Test
+    void unknownTableTokensAreRejected() {
+        TestApi.Response response = api.post("/api/v1/diner/otp",
+                Map.of("tableToken", "tbl_does_not_exist", "email", uniqueEmail("diner")), null);
+
+        assertThat(response.status()).isEqualTo(404);
+        assertThat(response.error()).isEqualTo("TABLE_NOT_FOUND");
+    }
+
+    @Test
+    void codesMustBeSixDigits() {
+        TestApi.Response response = api.post("/api/v1/diner/otp/verify",
+                Map.of("tableToken", "x", "email", uniqueEmail("diner"), "code", "12ab"), null);
+
+        assertThat(response.status()).isEqualTo(400);
+        assertThat(response.error()).isEqualTo("VALIDATION_FAILED");
+    }
+
+    @Test
+    void dinerTokensCannotUseStaffEndpoints() {
+        String tableToken = tables.addTable(restaurant, "T9");
+        String dinerToken = signInDiner(tableToken, uniqueEmail("diner"));
+
+        assertThat(api.get("/api/v1/staff/me", dinerToken).status()).isEqualTo(403);
+        assertThat(api.get("/api/v1/staff", dinerToken).status()).isEqualTo(403);
+    }
+}

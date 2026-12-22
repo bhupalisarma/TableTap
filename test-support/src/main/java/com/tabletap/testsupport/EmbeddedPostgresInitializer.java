@@ -3,6 +3,8 @@ package com.tabletap.testsupport;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 
+import javax.sql.DataSource;
+
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -26,6 +28,11 @@ public class EmbeddedPostgresInitializer implements ApplicationContextInitialize
                 "spring.datasource.username=postgres",
                 "spring.datasource.password=postgres"
         ).applyTo(context);
+    }
+
+    /** The shared server's database, for tests that use JDBC without a Spring context. */
+    public static DataSource dataSource() {
+        return server().getPostgresDatabase();
     }
 
     static synchronized EmbeddedPostgres server() {

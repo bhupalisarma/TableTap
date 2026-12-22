@@ -43,6 +43,19 @@ springdoc:
   swagger-ui:
     enabled: false
 
+spring.data.web.pageable:
+  max-page-size: 100
+
 tabletap:
   web:
     allowed-origins: ${FRONTEND_ORIGIN}
+  identity:
+    jwt:
+      issuer: ${JWT_ISSUER:tabletap}
+      private-key: ${JWT_PRIVATE_KEY:}       # PKCS#8 PEM; required unless dev-secrets is on
+    otp:
+      hmac-secret: ${OTP_HMAC_SECRET:}       # >= 32 characters; required unless dev-secrets is on
+  notification:
+    sender: smtp                             # SMTP settings: SPRING_MAIL_HOST, _PORT, _USERNAME, _PASSWORD
+    from: ${EMAIL_FROM:}
+    frontend-base-url: ${FRONTEND_BASE_URL:}

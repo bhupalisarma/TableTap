@@ -2,10 +2,13 @@ package com.tabletap.identity;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.tabletap.common.persistence.ModuleSchema;
+import com.tabletap.common.persistence.outbox.ModuleOutbox;
+import com.tabletap.common.persistence.outbox.OutboxRelay;
 
-/** Identity module: Staff accounts, invitations, roles, diner OTP, JWT issuance (JWKS). */
+/** Identity module: staff accounts, invitations, roles, diner OTP, JWT issuance (JWKS). */
 @Configuration(proxyBeanMethods = false)
 public class IdentityModule {
 
@@ -15,5 +18,10 @@ public class IdentityModule {
     @Bean
     ModuleSchema identitySchema() {
         return new ModuleSchema(SCHEMA);
+    }
+
+    @Bean
+    ModuleOutbox identityOutbox(OutboxRelay relay, JdbcTemplate jdbc) {
+        return relay.outboxFor(SCHEMA, jdbc);
     }
 }

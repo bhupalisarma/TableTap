@@ -8,3 +8,9 @@ springdoc:
 tabletap:
   web:
     allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}
+  identity:
+    dev-secrets: true          # throwaway JWT key / OTP secret if none is set
+  notification:
+    sender: ${EMAIL_SENDER:console}   # prints emails (including codes) to the log
+    from: ${EMAIL_FROM:no-reply@tabletap.local}
+    frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:5173}

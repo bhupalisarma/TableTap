@@ -96,8 +96,8 @@ public class InMemoryEventBus implements EventPublisher, DisposableBean {
                         attempt, settings.maxAttempts(), backoff.toMillis(), e.toString());
                 schedule(handler, json, attempt + 1, backoff);
             } else {
-                log.error("Handler {} failed after {} attempts; event dead-lettered: {}", handler.consumerName(),
-                        attempt, json, e);
+                // The JSON may contain personal data or one-time codes: keep it in memory, never log it.
+                log.error("Handler {} failed after {} attempts; event dead-lettered", handler.consumerName(), attempt, e);
                 deadLetters.add(new DeadLetter(handler.consumerName(), json, e.toString()));
             }
         }

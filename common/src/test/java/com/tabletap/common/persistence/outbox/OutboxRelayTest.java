@@ -1,0 +1,169 @@
+package com.tabletap.common.persistence.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.tabletap.common.events.DomainEvent;
+import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.EventPublisher;
+import com.tabletap.common.events.identity.RestaurantRegistered;
+import com.tabletap.common.tenant.RestaurantId;
+import com.tabletap.testsupport.EmbeddedPostgresInitializer;
+
+import tools.jackson.databind.json.JsonMapper;
+
+/** The outbox against real PostgreSQL: atomic with the business transaction, ordered, retried, parked. */
+class OutboxRelayTest {
+
+    private static final String SCHEMA = "outbox_test";
+
+    private final DataSource dataSource = EmbeddedPostgresInitializer.dataSource();
+    private final JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+    private final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    private final List<EventEnvelope<? extends DomainEvent>> published = new CopyOnWriteArrayList<>();
+    private final AtomicInteger failuresLeft = new AtomicInteger();
+    private final EventPublisher publisher = event -> {
+        if (failuresLeft.getAndDecrement() > 0) {
+            throw new IllegalStateException("broker down");
+        }
+        published.add(event);
+    };
+    private final OutboxProperties properties = new OutboxProperties(Duration.ofMillis(100), 2, 3, Duration.ofHours(1));
+    private OutboxRelay relay;
+    private ModuleOutbox outbox;
+
+    @BeforeEach
+    void setUp() {
+        jdbc.execute("drop schema if exists " + SCHEMA + " cascade");
+        jdbc.execute("create schema " + SCHEMA);
+        jdbc.execute("""
+                create table outbox_test.outbox_events (
+                    id bigint generated always as identity primary key, event_id uuid not null unique,
+                    event_type text not null, event_version integer not null, restaurant_id uuid not null,
+                    envelope jsonb not null, occurred_at timestamptz not null, published_at timestamptz,
+                    attempts integer not null default 0, last_error text)""");
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        relay = new OutboxRelay(beans.getBeanProvider(ModuleOutbox.class), publisher, tx, JsonMapper.builder().build(),
+                properties, Clock.systemUTC());
+        outbox = relay.outboxFor(SCHEMA, jdbc);
+        beans.addBean("outbox", outbox);
+    }
+
+    @AfterEach
+    void tearDown() {
+        relay.stop();
+    }
+
+    private EventEnvelope<RestaurantRegistered> event(String name) {
+        return EventEnvelope.of(RestaurantId.of(UUID.randomUUID()), new RestaurantRegistered(name, UUID.randomUUID()),
+                Clock.systemUTC());
+    }
+
+    private void appendCommitted(EventEnvelope<? extends DomainEvent> event) {
+        tx.executeWithoutResult(s -> outbox.append(event));
+    }
+
+    @Test
+    void refusesToAppendOutsideATransaction() {
+        assertThatThrownBy(() -> outbox.append(event("x"))).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void eventsOfARolledBackTransactionAreNeverPublished() {
+        tx.executeWithoutResult(status -> {
+            outbox.append(event("rolled back"));
+            status.setRollbackOnly();
+        });
+
+        relay.relayAll();
+
+        assertThat(published).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from outbox_test.outbox_events", Integer.class)).isZero();
+    }
+
+    @Test
+    void publishesCommittedEventsInOrderAcrossBatchesAndMarksThem() {
+        List<EventEnvelope<RestaurantRegistered>> events = List.of(event("a"), event("b"), event("c"), event("d"), event("e"));
+        events.forEach(this::appendCommitted);
+
+        relay.relayAll();
+
+        assertThat(published).extracting(EventEnvelope::eventId)
+                .containsExactlyElementsOf(events.stream().map(EventEnvelope::eventId).toList());
+        assertThat(published.getFirst()).isEqualTo(events.getFirst());
+        assertThat(jdbc.queryForObject("select count(*) from outbox_test.outbox_events where published_at is null",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void aFailedPublishIsRetriedLaterWithoutBreakingOrder() {
+        var first = event("first");
+        var second = event("second");
+        appendCommitted(first);
+        appendCommitted(second);
+        failuresLeft.set(1);
+
+        relay.relayAll();
+        assertThat(published).isEmpty();
+        assertThat(jdbc.queryForObject("select attempts from outbox_test.outbox_events where event_id = ?",
+                Integer.class, first.eventId())).isEqualTo(1);
+
+        relay.relayAll();
+        assertThat(published).extracting(EventEnvelope::eventId).containsExactly(first.eventId(), second.eventId());
+    }
+
+    @Test
+    void anEventThatKeepsFailingIsParkedAndNoLongerBlocks() {
+        var poison = event("poison");
+        var next = event("next");
+        appendCommitted(poison);
+        appendCommitted(next);
+        failuresLeft.set(properties.maxAttempts());
+
+        for (int i = 0; i < properties.maxAttempts() + 1; i++) {
+            relay.relayAll();
+        }
+
+        assertThat(published).extracting(EventEnvelope::eventId).containsExactly(next.eventId());
+        assertThat(jdbc.queryForObject("select attempts from outbox_test.outbox_events where event_id = ?",
+                Integer.class, poison.eventId())).isEqualTo(properties.maxAttempts());
+    }
+
+    @Test
+    void aCommitWakesTheRelayWithoutWaitingForThePoll() {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        OutboxRelay slowPoll = new OutboxRelay(beans.getBeanProvider(ModuleOutbox.class), publisher, tx,
+                JsonMapper.builder().build(), new OutboxProperties(Duration.ofHours(1), 10, 3, Duration.ofHours(1)),
+                Clock.systemUTC());
+        ModuleOutbox woken = slowPoll.outboxFor(SCHEMA, jdbc);
+        beans.addBean("outbox", woken);
+        slowPoll.start();
+        try {
+            var event = event("now");
+            tx.executeWithoutResult(s -> woken.append(event));
+
+            await().atMost(Duration.ofSeconds(5)).until(() -> published.stream()
+                    .anyMatch(e -> e.eventId().equals(event.eventId())));
+        } finally {
+            slowPoll.stop();
+        }
+    }
+}

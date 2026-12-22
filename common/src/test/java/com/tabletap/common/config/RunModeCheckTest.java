@@ -26,6 +26,16 @@ class RunModeCheckTest {
     }
 
     @Test
+    void prodCannotBeCombinedWithDevelopmentProfiles() {
+        for (String dev : new String[] {"local", "test"}) {
+            MockEnvironment env = new MockEnvironment().withProperty("tabletap.mode", "combined");
+            env.setActiveProfiles("combined", "prod", dev);
+            assertThatThrownBy(() -> check.postProcessEnvironment(env, new SpringApplication()))
+                    .hasMessageContaining("prod profile cannot be combined");
+        }
+    }
+
+    @Test
     void knownModesPass() {
         for (String mode : new String[] {"combined", "microservices", "COMBINED"}) {
             MockEnvironment env = new MockEnvironment().withProperty("tabletap.mode", mode);

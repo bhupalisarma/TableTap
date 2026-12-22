@@ -10,10 +10,11 @@ import com.tabletap.common.persistence.ModuleSchema;
 public class NotificationModule {
 
     public static final String SCHEMA = "notification";
+    public static final ModuleSchema SCHEMA_REF = new ModuleSchema(SCHEMA);
 
     /** This module's tables live only in the {@value #SCHEMA} schema; no other module may read them. */
     @Bean
     ModuleSchema notificationSchema() {
-        return new ModuleSchema(SCHEMA);
+        return SCHEMA_REF;
     }
 }

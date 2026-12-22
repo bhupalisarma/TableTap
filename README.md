@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phase 0 (skeleton) is complete. There are no business features yet.
+**Status:** Phase 1 (identity) is complete and awaiting approval: staff accounts, JWTs, invitations, diner email sign-in and rate limits. Menus, tables and ordering come in later phases.
 
 ## Versions
 
@@ -39,13 +39,14 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 | Zonky embedded-postgres | 2.2.3 | PostgreSQL binaries 18.7.0 |
 | Testcontainers | 2.0.5 | Boot BOM |
 | ArchUnit | 1.5.1 | |
+| Bucket4j | 8.23.0 | Rate limiting (`bucket4j_jdk17-core`) |
+| Nimbus JOSE + JWT | 10.9.1 | Brought in by Spring Security's OAuth2 resource server |
 | GitHub Actions | checkout v7, setup-java v6, upload-artifact v7 | |
 
 ### Chosen now, added in a later phase
 
 | Item | Version | Phase |
 |---|---|---|
-| Bucket4j | 8.23.0 | 1 |
 | ZXing | 3.6.0 | 2 |
 | Spring Cloud (Gateway) | 2026.0.1 | 6 (built against Boot 4.2.1) |
 | Spring AMQP | 4.2.1 | 6 (Boot BOM) |
@@ -107,19 +108,40 @@ The app does not start unless a run-mode profile is active, and it says so in th
 
 | Environment variable | Required | Meaning |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | yes | `combined,local` for development; `combined,prod` when hosted |
+| `SPRING_PROFILES_ACTIVE` | yes | `combined,local` for development; `combined,prod` when hosted. `prod` cannot be combined with `local` or `test` |
 | `DB_URL` | yes | JDBC URL, e.g. `jdbc:postgresql://localhost:5432/tabletap` |
 | `DB_USERNAME`, `DB_PASSWORD` | yes | Database credentials |
+| `JWT_PRIVATE_KEY` | in `prod` | RSA key of at least 2048 bits, PKCS#8 PEM (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`). Literal `\n` is accepted for single-line values. In `local`, a throwaway key is generated when unset |
+| `OTP_HMAC_SECRET` | in `prod` | At least 32 characters; keys the hashes of diner sign-in codes. Generated in `local` when unset |
+| `JWT_ISSUER` | no | `iss` claim, default `tabletap` |
 | `FRONTEND_ORIGIN` | in `prod` | Origin allowed by CORS. Defaults to `http://localhost:5173` in `local` |
+| `FRONTEND_BASE_URL` | in `prod` | Web app URL, used in invitation links. Defaults to `http://localhost:5173` in `local` |
+| `EMAIL_FROM` | in `prod` | Sender address |
+| `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | in `prod` | SMTP server of the email provider |
+| `EMAIL_SENDER` | no | `local` only: `console` (default) prints emails, including sign-in codes, to the log. Refused outside `local`/`test` |
 | `PORT` | no | HTTP port, default 8080 |
 | `DB_POOL_SIZE` | no | Connection pool size, default 10 |
 
-Available so far:
+## API so far
 
-- `GET /actuator/health/liveness` and `GET /actuator/health/readiness`
-- `GET /v3/api-docs/{module}` and `/swagger-ui.html`: OpenAPI documents, one per module. Enabled in the `local` profile only.
-- Every other path returns `401` in the standard error format until authentication arrives in Phase 1:
+The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}` and `/swagger-ui.html` (`local` profile only). Errors always look like this:
 
 ```json
-{ "error": "UNAUTHENTICATED", "message": "Authentication is required", "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }
+{ "error": "INVALID_CREDENTIALS", "message": "Email or password is incorrect", "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }
 ```
+
+| Endpoint | Who | Purpose |
+|---|---|---|
+| `POST /api/v1/auth/signup` | public | Owner sign-up; creates the restaurant's tenant ID |
+| `POST /api/v1/auth/login` | public | Email and password; returns an access token (15 min) and a refresh token |
+| `POST /api/v1/auth/refresh` | public | Rotates the refresh token; reusing an old one revokes the whole login |
+| `POST /api/v1/auth/logout` | public | Revokes the refresh token |
+| `POST /api/v1/auth/invitations/preview`, `/accept` | public (token) | Staff invitation link |
+| `GET /api/v1/staff/me` | staff | Own profile |
+| `GET /api/v1/staff`, `POST /api/v1/staff/{id}/deactivate` | owner | Staff list (paginated), deactivation |
+| `POST`, `GET /api/v1/staff/invitations`, `DELETE /api/v1/staff/invitations/{id}` | owner | Invite KITCHEN or WAITER, list, revoke |
+| `POST /api/v1/diner/otp`, `/verify` | public | Diner email code for a table; returns a diner token (3 h). Answers `503` until the catalog module resolves table QR tokens (Phase 2) |
+| `GET /.well-known/jwks.json` | public | Public keys for verifying access tokens |
+| `GET /actuator/health/liveness`, `/readiness` | public | Health probes |
+
+Send access tokens as `Authorization: Bearer <token>`. The restaurant (tenant) always comes from the token, never from the request.

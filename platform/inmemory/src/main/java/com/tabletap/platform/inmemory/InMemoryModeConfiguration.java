@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Configuration;
 import com.tabletap.common.cache.CacheStore;
 import com.tabletap.common.events.EventHandler;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
+import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.RealtimeBroadcaster;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -28,6 +29,11 @@ public class InMemoryModeConfiguration {
     @Bean
     CacheStore cacheStore(InMemoryProperties properties, JsonMapper jsonMapper) {
         return new CaffeineCacheStore(properties.caches(), jsonMapper);
+    }
+
+    @Bean
+    RateLimiter rateLimiter() {
+        return new InMemoryRateLimiter(100_000);
     }
 
     @Bean

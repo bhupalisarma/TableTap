@@ -19,6 +19,16 @@
             <groupId>com.tabletap</groupId>
             <artifactId>common</artifactId>
         </dependency>
+        <!-- Only catalog's api package is used (TableDirectory); enforced by the architecture tests. -->
+        <dependency>
+            <groupId>com.tabletap</groupId>
+            <artifactId>catalog</artifactId>
+        </dependency>
+        <!-- Annotations only, for the OpenAPI document. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

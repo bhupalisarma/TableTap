@@ -1,0 +1,38 @@
+package com.tabletap.common.events;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import com.tabletap.common.events.identity.OtpRequested;
+import com.tabletap.common.events.identity.RestaurantRegistered;
+import com.tabletap.common.events.identity.StaffInvited;
+
+/**
+ * Every event type in the system, so a stored or received envelope can be turned back into its Java
+ * type from the {@code type} and {@code version} on the wire. Add each new event here.
+ */
+public final class KnownEvents {
+
+    public static final List<Class<? extends DomainEvent>> ALL = List.of(
+            RestaurantRegistered.class,
+            StaffInvited.class,
+            OtpRequested.class);
+
+    private static final Map<String, Class<? extends DomainEvent>> BY_KEY = ALL.stream()
+            .collect(Collectors.toUnmodifiableMap(KnownEvents::key, Function.identity()));
+
+    private KnownEvents() {
+    }
+
+    public static Optional<Class<? extends DomainEvent>> find(String type, int version) {
+        return Optional.ofNullable(BY_KEY.get(type + "/v" + version));
+    }
+
+    private static String key(Class<? extends DomainEvent> type) {
+        EventType meta = EventEnvelope.typeOf(type);
+        return meta.name() + "/v" + meta.version();
+    }
+}
