@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phase 6.5 (CSV menu import and demo data) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phase 6.5 (CSV menu import and demo data) is approved, and Phase 6.6 (staff reactivation) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -219,7 +219,8 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 | `POST /api/v1/auth/logout` | public | Revokes the refresh token |
 | `POST /api/v1/auth/invitations/preview`, `/accept` | public (token) | Staff invitation link |
 | `GET /api/v1/staff/me` | staff | Own profile |
-| `GET /api/v1/staff`, `POST /api/v1/staff/{id}/deactivate` | owner | Staff list (paginated), deactivation |
+| `GET /api/v1/staff` | owner | Staff list (paginated), active and deactivated members, each with an `active` flag |
+| `POST /api/v1/staff/{id}/deactivate`, `POST /api/v1/staff/{id}/reactivate` | owner | Deactivate (signs them out), or reactivate: same account, role and password; they sign in again. `409 STAFF_ALREADY_ACTIVE` if already active. Inviting a deactivated member's email is refused with `409 STAFF_DEACTIVATED` |
 | `POST`, `GET /api/v1/staff/invitations`, `DELETE /api/v1/staff/invitations/{id}` | owner | Invite KITCHEN or WAITER, list, revoke |
 | `POST /api/v1/diner/otp`, `/verify` | public | Diner email code for a table; returns a diner token (3 h) |
 | `GET /api/v1/restaurant` | staff | The caller's restaurant. Answers `409 RESTAURANT_NOT_READY` for a moment after sign-up; retry |

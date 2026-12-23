@@ -55,7 +55,7 @@ class StaffController {
         return StaffView.of(staff.me(currentUser.require()));
     }
 
-    @Operation(summary = "List the restaurant's staff")
+    @Operation(summary = "List the restaurant's staff, active and deactivated (see each member's active flag)")
     @GetMapping
     @PreAuthorize("hasRole('OWNER')")
     PageResponse<StaffView> list(@PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.ASC)
@@ -68,6 +68,14 @@ class StaffController {
     @PreAuthorize("hasRole('OWNER')")
     StaffView deactivate(@PathVariable UUID staffId) {
         return StaffView.of(staff.deactivate(currentUser.require(), staffId));
+    }
+
+    @Operation(summary = "Reactivate a deactivated kitchen or waiter account (they sign in again with their "
+            + "existing password; 409 STAFF_ALREADY_ACTIVE if it is active)")
+    @PostMapping("/{staffId}/reactivate")
+    @PreAuthorize("hasRole('OWNER')")
+    StaffView reactivate(@PathVariable UUID staffId) {
+        return StaffView.of(staff.reactivate(currentUser.require(), staffId));
     }
 
     @Operation(summary = "Invite someone as KITCHEN or WAITER (emails them a link)")

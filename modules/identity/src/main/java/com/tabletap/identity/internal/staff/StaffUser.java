@@ -65,6 +65,11 @@ public class StaffUser {
         this.active = false;
     }
 
+    /** Same account, email, role and password; refresh tokens revoked at deactivation stay revoked. */
+    public void reactivate() {
+        this.active = true;
+    }
+
     public UUID id() {
         return id;
     }

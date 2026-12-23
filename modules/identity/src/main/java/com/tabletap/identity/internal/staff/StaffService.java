@@ -121,6 +121,24 @@ public class StaffService {
         return target;
     }
 
+    /**
+     * Turns a deactivated kitchen or waiter account back on: same account, email, role and password. Refresh
+     * tokens revoked at deactivation stay revoked, so the person signs in again.
+     */
+    @Transactional
+    public StaffUser reactivate(AuthenticatedUser owner, UUID staffId) {
+        StaffUser target = staff.findForUpdate(staffId, owner.restaurantId().value())
+                .orElseThrow(IdentityErrors::staffNotFound);
+        if (target.role() == Role.OWNER) {
+            throw IdentityErrors.cannotReactivate("The owner account cannot be reactivated");
+        }
+        if (target.active()) {
+            throw IdentityErrors.staffAlreadyActive();
+        }
+        target.reactivate();
+        return target;
+    }
+
     /** Saves a new account; a concurrent sign-up with the same email loses on the unique index. */
     @Transactional
     public StaffUser create(StaffUser user) {

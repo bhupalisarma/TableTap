@@ -30,6 +30,20 @@ public final class IdentityErrors {
         return new ApiException(HttpStatus.CONFLICT, "CANNOT_DEACTIVATE", why);
     }
 
+    public static ApiException cannotReactivate(String why) {
+        return new ApiException(HttpStatus.CONFLICT, "CANNOT_REACTIVATE", why);
+    }
+
+    public static ApiException staffAlreadyActive() {
+        return new ApiException(HttpStatus.CONFLICT, "STAFF_ALREADY_ACTIVE", "This staff member is already active");
+    }
+
+    /** Invite time: the email belongs to a deactivated member of this restaurant, whose account still exists. */
+    public static ApiException staffDeactivated() {
+        return new ApiException(HttpStatus.CONFLICT, "STAFF_DEACTIVATED",
+                "This person is a deactivated member of your staff; reactivate them instead of inviting them again");
+    }
+
     public static ApiException alreadyStaff() {
         return new ApiException(HttpStatus.CONFLICT, "ALREADY_STAFF", "This person is already on your staff");
     }

@@ -361,3 +361,19 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - Re-importing the same file changes nothing and keeps IDs; a changed file updates matched dishes in place (case-insensitive) and adds new ones; without a stock column, stock is kept.
   - Owner only (kitchen, waiter, diner 403; no token 401); size and row limits; the per-restaurant rate limit.
   - Tenant isolation: importing the same names into two restaurants never touches the other's dishes.
+
+### DR-031: Deactivated staff are reactivated, not re-invited (Phase 6.6)
+- **Choice:**
+  - `POST /api/v1/staff/{id}/reactivate` (owner only) sets a deactivated kitchen or waiter account active again. It is the same account, with the same email, role and password hash.
+  - Refresh tokens revoked at deactivation stay revoked, so the person signs in again and gets a new token family.
+  - The lookup is scoped to the owner's restaurant, with the same `404 STAFF_NOT_FOUND` as deactivate for any other ID. The owner account is refused (`409 CANNOT_REACTIVATE`).
+  - An already active member is refused (`409 STAFF_ALREADY_ACTIVE`) rather than silently succeeding. The row is locked (`select … for update`), so of two concurrent reactivations exactly one succeeds.
+  - Inviting an email that belongs to a deactivated member of the same restaurant is refused at invite time (`409 STAFF_DEACTIVATED`, "reactivate them instead"), so the owner is never given a link that cannot be accepted.
+- **Alternative:**
+  - Let re-invitation replace the old account: delete it, or let the invitation reuse it. Deleting would lose the account's history (who moved orders, who acknowledged calls), and the owner ruled out deleting data. Reusing it through an invitation would let the invitee set a new password, which reactivation does not need.
+  - Make reactivation idempotent (200 when already active), which the owner ruled out.
+- **Why:** deactivation is reversible by design. The person keeps one identity, so audit records stay attached to one account, and the owner sees a clear next step instead of a dead invitation link.
+- **Cost:**
+  - Emails are unique across all restaurants, and the invite check covers only the owner's own restaurant. An email that belongs to staff of another restaurant still fails only when the invitation is accepted (`EMAIL_TAKEN`). Refusing it at invite time would tell one restaurant which emails have accounts at others. Kept that way deliberately.
+  - Deactivation does not revoke an access token already issued; it expires on its own (the access-token lifetime, 15 minutes by default). This is unchanged by this phase. `/staff/me` already refuses deactivated accounts, and reactivation issues no token.
+- **Tested:** owner-only (kitchen and waiter 403); tenant isolation with the same not-found error as deactivate; the owner account refused; already active refused, including a second reactivation; a deactivated member cannot sign in and, once reactivated, signs in with the old password; old refresh tokens still fail while a fresh sign-in's work; inviting a deactivated member's email (any letter case) refused with no invitation stored and no email sent; the staff list shows both states.

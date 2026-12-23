@@ -1,6 +1,34 @@
 # Phase log
 
-## Phase 6.5: Menu import from CSV, and demo data (awaiting approval)
+## Phase 6.6: Staff reactivation (awaiting approval)
+
+Requested by the owner after Phase 6.5. Before it, the owner could deactivate staff, but nothing turned them back on, and re-inviting the same email failed only when the link was accepted (`EMAIL_TAKEN`, because emails are unique across all restaurants).
+
+### Built
+- **`POST /api/v1/staff/{staffId}/reactivate`** (owner only, like deactivate; DR-031):
+  - The staff member is looked up only within the owner's restaurant; any other ID gets the same `404 STAFF_NOT_FOUND` as deactivate. The owner account gets `409 CANNOT_REACTIVATE`.
+  - An active member gets `409 STAFF_ALREADY_ACTIVE`. The row is locked during the change, so two concurrent reactivations cannot both succeed.
+  - Reactivation sets the account active again: same account, email, role and password. Refresh tokens revoked at deactivation stay revoked, so the person signs in fresh.
+- **Invite rule:** inviting an email that belongs to a deactivated member of the same restaurant is refused at invite time with `409 STAFF_DEACTIVATED`, telling the owner to reactivate instead. No invitation is stored and no email is sent.
+- **Staff list:** it already returned active and deactivated members with an `active` flag; a test now covers it, and its API description says so.
+- **Tests:** `./mvnw clean verify` runs 425 tests (up from 417), all passing with no Docker, RabbitMQ or Redis. The 8 new tests cover:
+  - the owner can reactivate, and kitchen and waiter get 403;
+  - tenant isolation, with the same not-found error as deactivate;
+  - the owner account cannot be targeted;
+  - reactivating an active member, and reactivating twice, gives 409;
+  - a deactivated member cannot sign in, and after reactivation signs in with the old password;
+  - old refresh tokens still fail after reactivation, while a fresh sign-in's work;
+  - inviting a deactivated member's email (in any letter case) gives the new 409, with no invitation and no email;
+  - the list shows both states.
+- Changes are confined to the identity module, plus the new test and docs.
+
+### Decisions
+- DR-031 in `docs/DESIGN.md`.
+
+### Deviations from the brief
+- None.
+
+## Phase 6.5: Menu import from CSV, and demo data (approved 2026-12-23)
 
 Requested by the owner after the Phase 6 review, before Phase 7.
 
@@ -34,7 +62,7 @@ Requested by the owner after the Phase 6 review, before Phase 7.
   - An empty `stock` means not tracked; a file without a `stock` column leaves existing stock alone.
   - Error rows are spreadsheet rows (1 is the header; 0 is the whole file).
 
-### Deviations from the brief (for approval)
+### Deviations from the brief (approved)
 1. **A new `veg` field** on menu items, which the CSV format needed. It is optional everywhere except the import.
 2. **"Match by section + name":** names are already unique per restaurant, so a matching name in a different section is reported as an error instead of being treated as a new dish (which the database would refuse) or moved.
 

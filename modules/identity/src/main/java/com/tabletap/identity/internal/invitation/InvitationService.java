@@ -65,6 +65,10 @@ public class InvitationService {
         if (staff.existsByRestaurantIdAndEmailAndActiveTrue(restaurantId, normalized)) {
             throw IdentityErrors.alreadyStaff();
         }
+        // Their account still exists, so a new invitation could never be accepted (emails are unique).
+        if (staff.existsByRestaurantIdAndEmailAndActiveFalse(restaurantId, normalized)) {
+            throw IdentityErrors.staffDeactivated();
+        }
         invitations.findByRestaurantIdAndEmailAndStatus(restaurantId, normalized, StaffInvitation.Status.PENDING)
                 .ifPresent(previous -> {
                     previous.revoke();
