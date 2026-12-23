@@ -9,6 +9,9 @@ import { DinerMenu } from "./screens/diner/DinerMenu";
 import { DinerSignIn } from "./screens/diner/DinerSignIn";
 import { OrderStatusScreen } from "./screens/diner/OrderStatus";
 import { ReviewOrder } from "./screens/diner/ReviewOrder";
+import { KitchenDisplay } from "./screens/kitchen/KitchenDisplay";
+import { TableDetail } from "./screens/waiter/TableDetail";
+import { WaiterTables } from "./screens/waiter/WaiterTables";
 import { AcceptInvite } from "./screens/staff/AcceptInvite";
 import { SignIn } from "./screens/staff/SignIn";
 import { SignUp } from "./screens/staff/SignUp";
@@ -46,8 +49,10 @@ export const router = createBrowserRouter([
       { path: "*", element: <Navigate to="menu" replace /> },
     ],
   },
-  { path: "/kitchen", element: staff(later("The kitchen display")) },
-  { path: "/waiter/*", element: staff(later("The waiter screens")) },
+  { path: "/kitchen", element: staff(<KitchenDisplay />) },
+  { path: "/waiter", element: staff(<WaiterTables />) },
+  { path: "/waiter/tables/:tableId", element: staff(<TableDetail />) },
+  { path: "/waiter/*", element: <Navigate to="/waiter" replace /> },
   { path: "/owner/*", element: staff(later("The owner screens")) },
   { path: "*", element: <Navigate to="/" replace /> },
 ]);

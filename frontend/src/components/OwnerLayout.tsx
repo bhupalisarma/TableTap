@@ -1,15 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import type { RestaurantView } from "../lib/types";
+import { useRestaurant } from "../lib/useStaffData";
 
 /** The owner screens' sidebar and main column (owner/01 to 07). */
 export function OwnerLayout({ children }: { children: ReactNode }) {
   const { signOut } = useAuth();
   const navigate = useNavigate();
-  const restaurant = useQuery({ queryKey: ["restaurant"], queryFn: () => api<RestaurantView>("/api/v1/restaurant") });
+  const restaurant = useRestaurant();
   return (
     <div className="owner">
       <nav aria-label="Owner" className="owner-nav">

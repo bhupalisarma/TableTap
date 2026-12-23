@@ -31,6 +31,14 @@ Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md
 - **Tests:** 34 unit tests (21 new: cart, split state, order progress and labels).
 - **Choices where the design is silent:** the menu's dark mode follows the phone's setting, as no switch is drawn; "A waiter has been called." and the call cooldown banners use the drawn banner style; "The waiter has been asked" replaces the bill button once asked; an empty bill says "Nothing to pay for yet."
 
+### 7c. Kitchen and waiter
+- **Kitchen display:** three columns: New (`PLACED`), Preparing (`ACCEPTED` tagged "Accepted" with "Start preparing", and `PREPARING` with "Mark ready"), and Ready. Oldest first, with the age of each order, dish notes under the dish, and Reject on new orders. Dark by default with a light switch, kept in `localStorage` as a display preference (no personal data). Live on the kitchen topic, re-fetched after every reconnect, with the connection-lost banner.
+- **Waiter tables:** open waiter calls ("On my way" acknowledges), bill requests, and a tile per table with its state (calling, bill asked, ready to serve, preparing, new order, served, seated, free) and the amount due. Live on the waiters topic.
+- **Table detail and payment:** the table's orders with "Mark served" on ready ones, the bill and its split, and "Mark paid" with the option to serve ready orders first (`serveReadyOrders`). Returns to the tables after payment.
+- **Look check:** 4 screens (kitchen dark and light, waiter tables, table detail). The look-check sample data was corrected so its totals add up. The only difference left is "40 seconds ago" against the design's "30 seconds ago", which is the time the check takes to run.
+- **Tests:** 39 unit tests (5 new: kitchen columns and actions, ages, table tile states and priority).
+- **Choices where the design is silent:** the "Served" and "Seated" tile states use the drawn tile style; the first new order on the kitchen display is highlighted.
+
 ## Phase 6.8: Backend changes the frontend needs (approved 2026-12-23)
 
 Requested by the owner after the Phase 7a check found screens that need data the API did not give. Done in the order given, each inside its owning module plus the shared event types. The frontend folder and `.nvmrc` were left as they were and are not in this commit.
