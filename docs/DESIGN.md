@@ -333,3 +333,31 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Why:** the owner chose it in the Phase 6 review. Ordering and realtime no longer call catalog on every diner request; realtime no longer calls catalog at all; and a catalog outage no longer blocks diners who are already seated.
 - **Cost:** a rotated QR code stops older diner tokens once the event is processed: after the outbox relay in combined mode, plus RabbitMQ delivery in microservices mode. Until then, a diner with an older token can still order. The window has not been measured; it is a Phase 8 load-test item.
 - **Tested:** combined mode: rotation and removal revoke diners in ordering (orders, session) and realtime (subscriptions) once both have processed the event; ordering and realtime each refuse a diner on their local copy alone, with catalog unchanged; a stale generation-2 event delivered after generation 3 leaves the generation at 3 and the diner refused. Microservices mode: the end-to-end test rotates the table's code through the gateway, and the diner is refused once ordering has the event from RabbitMQ.
+
+### DR-030: Menu import from CSV: validate everything, then save all or nothing (Phase 6.5)
+- **Choice:**
+  - Two stateless endpoints take the CSV file as the request body. `POST /api/v1/menu/import/preview` validates and reports; `POST /api/v1/menu/import` takes the same file, validates it again, and saves it.
+  - Nothing is kept on the server between preview and import, so there is no staged upload to expire or clean up. The import re-checks against the menu as it is at that moment.
+  - The CSV parser is a small RFC 4180 parser in standard Java (quoted fields, doubled quotes, line breaks in quotes, CRLF or LF, a UTF-8 BOM). Strict UTF-8 decoding: other encodings are reported, not guessed.
+  - Validation collects every error, as `{row, column, code, message}`, before anything is written. Row numbers are spreadsheet rows, counted in records, not lines.
+  - The import runs in one transaction. It first increments the restaurant's menu version, which locks the restaurant's row, so concurrent imports and menu edits of that restaurant wait for it. It then validates again, creates the missing sections, and creates or updates dishes.
+  - If any write fails, everything is rolled back. A unique-name race gives `409 MENU_CHANGED`.
+  - Dishes are matched by section and name, ignoring case. Since names were already unique across a restaurant's menu (Phase 2), a name in another section is reported as an error rather than silently moving the dish.
+  - Unchanged dishes are not written, so a re-import is a no-op. An update that changes whether a dish can be ordered emits `ItemAvailabilityChanged`, as single edits do.
+  - A new optional `veg` field on menu items (null when not stated) backs the `veg` column. The item API and the diner menu show it, and the item API can set it.
+- **Alternative:**
+  - Multipart upload with a server-side staged preview, confirmed by ID. That is more state, and stale if the menu changes in between.
+  - A CSV library, not allowed without approval.
+  - Partial imports (save the good rows), which the owner ruled out.
+- **Why:** the owner can fix every problem in one pass. The import is all or nothing by construction (one transaction, validation before writes, locked against concurrent menu changes), and re-importing a corrected file is always safe.
+- **Cost:**
+  - A file is parsed twice (preview, then import).
+  - Bodies are capped at 256 KiB and 500 rows (chosen defaults, not measurements), so a large menu is split across files.
+  - Dishes cannot be moved between sections by import.
+- **Tested:**
+  - Every validation rule (21 cases), header and file-level errors, and a file with several errors listed in row order.
+  - Nothing saved while any error remains, sections included.
+  - A database failure partway through the save, injected with a test trigger after sections, new dishes and an update were written, rolls back everything.
+  - Re-importing the same file changes nothing and keeps IDs; a changed file updates matched dishes in place (case-insensitive) and adds new ones; without a stock column, stock is kept.
+  - Owner only (kitchen, waiter, diner 403; no token 401); size and row limits; the per-restaurant rate limit.
+  - Tenant isolation: importing the same names into two restaurants never touches the other's dishes.

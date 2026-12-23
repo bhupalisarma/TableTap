@@ -13,6 +13,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.tabletap.catalog.internal.config.CatalogProperties;
 import com.tabletap.catalog.internal.menu.MenuCategory;
 import com.tabletap.catalog.internal.menu.MenuItem;
+import com.tabletap.catalog.internal.menu.MenuLimits;
 import com.tabletap.catalog.internal.menu.MenuService;
 import com.tabletap.catalog.internal.restaurant.Restaurant;
 import com.tabletap.catalog.internal.table.DiningTable;
@@ -20,12 +21,12 @@ import com.tabletap.catalog.internal.table.DiningTable;
 /** Request and response bodies of the catalog endpoints. */
 final class CatalogDtos {
 
-    static final int MAX_NAME = 80;
+    static final int MAX_NAME = MenuLimits.MAX_NAME;
     static final int MAX_LABEL = 40;
-    static final int MAX_DESCRIPTION = 500;
-    static final int MAX_POSITION = 10_000;
-    static final long MAX_PRICE_PAISE = 10_000_000; // ₹1,00,000
-    static final int MAX_STOCK = 100_000;
+    static final int MAX_DESCRIPTION = MenuLimits.MAX_DESCRIPTION;
+    static final int MAX_POSITION = MenuLimits.MAX_POSITION;
+    static final long MAX_PRICE_PAISE = MenuLimits.MAX_PRICE_PAISE; // ₹1,00,000
+    static final int MAX_STOCK = MenuLimits.MAX_STOCK;
 
     private CatalogDtos() {
     }
@@ -85,29 +86,36 @@ final class CatalogDtos {
     /**
      * @param available whether diners can order it (default true)
      * @param stock     portions available; omit for an item whose stock is not tracked
+     * @param veg       vegetarian; omit if not stated
      */
     record CreateItemRequest(@NotNull UUID categoryId, @NotBlank @Size(max = MAX_NAME) String name,
             @Size(max = MAX_DESCRIPTION) String description,
             @NotNull @Min(1) @Max(MAX_PRICE_PAISE) Long pricePaise,
             @Min(0) @Max(MAX_POSITION) Integer position,
             Boolean available,
-            @Min(0) @Max(MAX_STOCK) Integer stock) {
+            @Min(0) @Max(MAX_STOCK) Integer stock,
+            Boolean veg) {
 
         MenuService.ItemInput input() {
             return new MenuService.ItemInput(categoryId, name, description, pricePaise,
-                    position == null ? 0 : position);
+                    position == null ? 0 : position, veg);
         }
     }
 
-    /** Availability and stock have their own endpoints, so editing details can never overwrite them. */
+    /**
+     * Availability and stock have their own endpoints, so editing details can never overwrite them.
+     *
+     * @param veg vegetarian; omit to leave it unchanged
+     */
     record UpdateItemRequest(@NotNull UUID categoryId, @NotBlank @Size(max = MAX_NAME) String name,
             @Size(max = MAX_DESCRIPTION) String description,
             @NotNull @Min(1) @Max(MAX_PRICE_PAISE) Long pricePaise,
-            @Min(0) @Max(MAX_POSITION) Integer position) {
+            @Min(0) @Max(MAX_POSITION) Integer position,
+            Boolean veg) {
 
         MenuService.ItemInput input() {
             return new MenuService.ItemInput(categoryId, name, description, pricePaise,
-                    position == null ? 0 : position);
+                    position == null ? 0 : position, veg);
         }
     }
 
@@ -124,13 +132,14 @@ final class CatalogDtos {
      * @param available the owner's switch
      * @param stock     null when not tracked
      * @param orderable whether diners can order it now (switched on, and in stock if tracked)
+     * @param veg       vegetarian; null when not stated
      */
     record ItemView(UUID id, UUID categoryId, String name, String description, long pricePaise, int position,
-            boolean available, Integer stock, boolean orderable, Instant updatedAt) {
+            boolean available, Integer stock, boolean orderable, Boolean veg, Instant updatedAt) {
 
         static ItemView of(MenuItem i) {
             return new ItemView(i.id(), i.categoryId(), i.name(), i.description(), i.pricePaise(), i.position(),
-                    i.available(), i.stock(), i.orderable(), i.updatedAt());
+                    i.available(), i.stock(), i.orderable(), i.veg(), i.updatedAt());
         }
     }
 }

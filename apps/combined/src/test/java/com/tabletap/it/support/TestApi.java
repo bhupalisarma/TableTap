@@ -52,6 +52,12 @@ public class TestApi {
         return send(builder);
     }
 
+    /** Posts raw bytes (e.g. a CSV file) with the given content type. */
+    public Response postBytes(String path, byte[] body, String contentType, String token) {
+        return send(builder(path, token).header("Content-Type", contentType)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)));
+    }
+
     public Response put(String path, Object body, String token) {
         return send(builder(path, token).header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))));

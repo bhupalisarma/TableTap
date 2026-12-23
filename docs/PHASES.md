@@ -1,5 +1,47 @@
 # Phase log
 
+## Phase 6.5: Menu import from CSV, and demo data (awaiting approval)
+
+Requested by the owner after the Phase 6 review, before Phase 7.
+
+### Built
+- **Bulk menu import (DR-030):**
+  - `POST /api/v1/menu/import/preview` and `POST /api/v1/menu/import` take a UTF-8 CSV file as the request body. Owner only; 30 requests per restaurant per hour; at most 256 KiB and 500 rows (chosen defaults).
+  - Columns: `section, name, description, price, veg, available`, and optionally `stock` (format in the README).
+  - The preview lists every error with its spreadsheet row, column, code and message, plus what the import would do (sections to create, dishes to create, update or leave unchanged).
+  - The import validates again and saves the whole file in one transaction, or nothing: `400 MENU_IMPORT_INVALID` with every error while any remains.
+  - Missing sections are created. Dishes are matched by section and name, ignoring case, and updated in place, so re-importing the same file changes nothing.
+  - CSV is parsed by a small RFC 4180 parser in standard Java; no new library.
+- **`veg` on menu items:** a new optional column (migration `V3__menu_item_veg.sql`; null when not stated). The import requires it; the item API can set it and shows it, and the diner menu shows it.
+- **Demo data:** `scripts/demo-data.sh` creates **Café Aroma** with a sample menu (`scripts/demo/cafe-aroma-menu.csv`, 17 dishes in 5 sections) and 8 tables through the public API, and prints each table's QR link.
+  - It refuses any host other than localhost, so it cannot reach a hosted deployment, and it is not part of the application or its image.
+  - It is safe to run again. Run twice against the microservices stack through the gateway (2026-12-23): the first run created 17 dishes and 8 tables; the second signed in and left all 17 dishes unchanged.
+- **Tests:** `./mvnw clean verify` runs 417 tests (up from 371), all passing with no Docker, RabbitMQ or Redis. New:
+  - **CSV parser:** 6 unit tests (quotes, line breaks in quotes, BOM, malformed input, the record limit).
+  - **Import over HTTP:** 40 tests.
+    - Each validation rule: 21 cases.
+    - Header and file-level errors, and a file with many errors listed in row order.
+    - Nothing saved while any error remains.
+    - A database failure injected partway through the save rolls everything back.
+    - Re-import is a no-op; a changed file updates in place and adds dishes; stock is kept without a stock column.
+    - Roles; size, row and rate limits; tenant isolation.
+- The microservices e2e test still passes against the stack running this code.
+
+### Decisions
+- DR-030 in `docs/DESIGN.md`. Main points:
+  - The preview and the import are stateless: the same file is sent twice.
+  - A dish name already used in another section is an error, not a move, because names are unique across a menu since Phase 2.
+  - An empty `stock` means not tracked; a file without a `stock` column leaves existing stock alone.
+  - Error rows are spreadsheet rows (1 is the header; 0 is the whole file).
+
+### Deviations from the brief (for approval)
+1. **A new `veg` field** on menu items, which the CSV format needed. It is optional everywhere except the import.
+2. **"Match by section + name":** names are already unique per restaurant, so a matching name in a different section is reported as an error instead of being treated as a new dish (which the database would refuse) or moved.
+
+### Housekeeping
+- An architecture test caught a comment in the Phase 6 review's new migrations (ordering `V5`, realtime `V2`) that read as a reference to the `catalog.` schema. The comment was reworded before that commit. These migrations had already been applied to the local microservices databases, so I updated their stored checksums the way `flyway repair` does, after checking that the recomputed old checksum matched the stored one. No data was changed.
+- **File permissions on `/mnt/c`:** this project lives on a Windows drive, where Linux file modes are not enforced. So the mode 600 given to `.env.microservices` and `logs/demo-owner-password` has no effect: who can read them depends on the Windows folder's permissions. The README now says so. Moving the project into the WSL filesystem (e.g. `~/TableTap`) would make the modes effective.
+
 ## Owner review of Phase 6 (2026-12-23)
 
 Phase 6 was approved, with deviations 1–7 below and DR-020 to DR-028. RabbitMQ 3.9 from Ubuntu's packages stays (deviation 2). These changes were requested; all are done and tested.

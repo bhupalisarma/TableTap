@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phase 6.5 (CSV menu import and demo data) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -187,6 +187,20 @@ Logs are in `logs/<service>.log`. In the `local` profile, emails (including dine
 
 **Optional, with Docker:** `docker compose -f docker-compose.microservices.yml --env-file .env.microservices up --build` runs the same stack in containers (gateway on http://localhost:8080). It is not needed for anything above, and is checked in CI only with `docker compose config`.
 
+## Demo data (local only)
+
+`scripts/demo-data.sh` creates a demo restaurant, **Café Aroma**, with the sample menu in `scripts/demo/cafe-aroma-menu.csv` (17 dishes in 5 sections) and 8 tables, using the public API like an owner would. Run it while the combined app or the microservices stack is running:
+
+```bash
+scripts/demo-data.sh                                   # http://localhost:8080 by default
+TABLETAP_URL=http://localhost:8080 scripts/demo-data.sh
+```
+
+- It prints each table's QR link and the owner's email, `owner@cafe-aroma.test`. The owner's password is generated on the first run and kept in `logs/demo-owner-password` (not committed), or set `DEMO_OWNER_PASSWORD`. The file is created readable only by you on a Linux filesystem; under `/mnt/c` (a Windows drive) Linux file modes are not enforced, so keep the project in the WSL filesystem if that matters.
+- It refuses any URL whose host is not `localhost`, `127.0.0.1` or `::1`, so it cannot load demo data into a hosted deployment. It is not part of the application or its Docker image.
+- Running it again is safe: it signs in instead of signing up, the menu import changes nothing, and existing tables are kept.
+- Needs `curl` and `python3` (both are in Ubuntu by default).
+
 ## API so far
 
 The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}` and `/swagger-ui.html` (`local` profile only). Errors always look like this:
@@ -220,6 +234,8 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 | `POST`, `GET /api/v1/menu/items`, `GET`, `PUT`, `DELETE /api/v1/menu/items/{id}` | owner | Items (price in paise), with stock |
 | `PUT /api/v1/menu/items/{id}/availability` | owner, kitchen | Switch an item on or off (the only menu change the kitchen can make) |
 | `PUT`, `DELETE /api/v1/menu/items/{id}/stock`, `POST /api/v1/menu/items/{id}/stock/adjust` | owner | Set the stock, stop tracking it, or add/remove portions relative to the current level |
+| `POST /api/v1/menu/import/preview` | owner | Check a CSV menu file (the request body): every error with its row number, and what importing would create or update. Saves nothing |
+| `POST /api/v1/menu/import` | owner | Import a CSV menu file: all of it in one transaction, or nothing (see "Menu import" below) |
 | `POST /api/v1/diner/session` | diner | Join the table's open session (opens one if needed); repeatable |
 | `GET /api/v1/diner/session` | diner | The diner's session and all of its orders |
 | `POST /api/v1/diner/orders` | diner | Place the cart. Requires `Idempotency-Key` (8–100 of `A-Z a-z 0-9 - _`); a retry returns the original order |
@@ -245,6 +261,25 @@ Diner ordering calls answer `403 TABLE_ACCESS_REVOKED` once the table's QR code 
 | `GET /actuator/health/liveness`, `/readiness` | public | Health probes |
 
 Send access tokens as `Authorization: Bearer <token>`. The restaurant (tenant) always comes from the token, never from the request.
+
+### Menu import (CSV)
+
+Owners can load a whole menu from a spreadsheet saved as CSV (UTF-8). Send the file as the request body (`Content-Type: text/csv`), first to `/preview`, then to `/import`. `scripts/demo/cafe-aroma-menu.csv` is an example.
+
+| Column | Required | Format |
+|---|---|---|
+| `section` | yes | Menu section; created if the menu does not have it (matched ignoring case) |
+| `name` | yes | Dish name, one line, at most 80 characters. Unique across the whole menu |
+| `description` | column yes, value no | At most 500 characters; may span lines (quote it) |
+| `price` | yes | Rupees, at most two decimals, e.g. `250` or `249.50`; no ₹ sign or thousands separators. Stored in paise. ₹0.01 to ₹1,00,000 |
+| `veg` | yes | `yes` or `no` |
+| `available` | yes | `yes` or `no` |
+| `stock` | no | Whole number of portions, or empty for "not tracked". Without this column, existing dishes keep their stock |
+
+- The header row is required; columns may be in any order. Quote fields that contain commas, quotes (doubled) or line breaks. Blank lines are skipped.
+- Every row is checked before anything is saved. The preview lists every error as `{row, column, code, message}`, where `row` is the spreadsheet row (1 is the header; 0 means the whole file). While any error remains, `/import` answers `400 MENU_IMPORT_INVALID` with the same list in `details.errors`, and saves nothing.
+- Dishes are matched to the menu by section and name, ignoring case: a match is updated, anything else is created. Importing the same file again changes nothing. Dishes not in the file are left alone. A dish name already used in a different section is an error, because names are unique across the menu.
+- Limits (chosen defaults, not measurements): 256 KiB and 500 rows per file, and 30 previews or imports per restaurant per hour (`tabletap.catalog.menu-import.*`).
 
 ## Live updates (WebSocket)
 

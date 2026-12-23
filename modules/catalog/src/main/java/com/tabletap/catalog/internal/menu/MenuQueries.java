@@ -66,7 +66,8 @@ public class MenuQueries {
             List<MenuView.Category> sections = categories.findLiveOrdered(restaurantId.value()).stream()
                     .filter(c -> byCategory.containsKey(c.id())) // diners never see empty sections
                     .map(c -> new MenuView.Category(c.id(), c.name(), byCategory.get(c.id()).stream()
-                            .map(i -> new MenuView.Item(i.id(), i.name(), i.description(), i.pricePaise(), i.orderable()))
+                            .map(i -> new MenuView.Item(i.id(), i.name(), i.description(), i.pricePaise(), i.orderable(),
+                                    i.veg()))
                             .toList()))
                     .toList();
             return new MenuView(restaurantName, version, sections);

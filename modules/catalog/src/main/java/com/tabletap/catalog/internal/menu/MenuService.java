@@ -42,7 +42,9 @@ public class MenuService {
     }
 
     /** What an owner sends to create or edit an item. */
-    public record ItemInput(UUID categoryId, String name, String description, long pricePaise, int position) {
+    /** @param veg vegetarian, or null: not stated on create, left unchanged on edit */
+    public record ItemInput(UUID categoryId, String name, String description, long pricePaise, int position,
+            Boolean veg) {
 
         MenuItem.Details details() {
             String cleanDescription = description == null || description.isBlank() ? null : description.strip();
@@ -102,7 +104,9 @@ public class MenuService {
         if (items.nameTaken(restaurantId.value(), details.name(), NONE)) {
             throw CatalogErrors.itemNameTaken();
         }
-        MenuItem item = saveItem(new MenuItem(restaurantId, input.categoryId(), details, available, stock, clock.instant()));
+        MenuItem created = new MenuItem(restaurantId, input.categoryId(), details, available, stock, clock.instant());
+        created.setVeg(input.veg(), clock.instant());
+        MenuItem item = saveItem(created);
         menuVersions.increment(restaurantId);
         return item;
     }
@@ -126,6 +130,9 @@ public class MenuService {
             throw CatalogErrors.itemNameTaken();
         }
         item.apply(input.categoryId(), details, clock.instant());
+        if (input.veg() != null) {
+            item.setVeg(input.veg(), clock.instant());
+        }
         saveItem(item);
         menuVersions.increment(restaurantId);
         return item;

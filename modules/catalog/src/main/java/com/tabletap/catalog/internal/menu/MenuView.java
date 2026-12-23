@@ -12,6 +12,7 @@ public record MenuView(String restaurantName, long version, List<Category> categ
     public record Category(UUID id, String name, List<Item> items) {
     }
 
-    public record Item(UUID id, String name, String description, long pricePaise, boolean available) {
+    /** @param veg vegetarian; null when the owner has not said */
+    public record Item(UUID id, String name, String description, long pricePaise, boolean available, Boolean veg) {
     }
 }

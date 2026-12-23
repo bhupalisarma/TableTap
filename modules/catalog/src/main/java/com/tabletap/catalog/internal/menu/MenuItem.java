@@ -40,6 +40,9 @@ public class MenuItem {
     @Column(nullable = false)
     private boolean available;
 
+    /** Vegetarian; null when not stated. */
+    private Boolean veg;
+
     @Column(insertable = true, updatable = false)
     private Integer stock;
 
@@ -96,6 +99,10 @@ public class MenuItem {
         return available;
     }
 
+    public Boolean veg() {
+        return veg;
+    }
+
     public Integer stock() {
         return stock;
     }
@@ -127,6 +134,11 @@ public class MenuItem {
         this.description = details.description();
         this.pricePaise = details.pricePaise();
         this.position = details.position();
+        this.updatedAt = now;
+    }
+
+    void setVeg(Boolean veg, Instant now) {
+        this.veg = veg;
         this.updatedAt = now;
     }
 
