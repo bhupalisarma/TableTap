@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data), 6.6 (staff reactivation), 6.7 (four backend changes from the design review) and 6.8 (five backend changes the frontend needs) are approved, and Phase 7 (the frontend) is in progress. Observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data), 6.6 (staff reactivation), 6.7 (four backend changes from the design review) and 6.8 (five backend changes the frontend needs) are approved, and Phase 7 (the frontend) is built and waiting for review. Observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -49,6 +49,15 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 | Nimbus JOSE + JWT | 10.9.1 | Brought in by Spring Security's OAuth2 resource server |
 | ZXing | 3.6.0 | QR codes (`core` only; PNG output uses the JDK) |
 | GitHub Actions | checkout v7, setup-java v6, upload-artifact v7 | |
+| Node | 24.24.0 | Major version pinned in `.nvmrc`; npm `engines` allows 24.x |
+| React / React DOM | 19.3.1 | Frontend (`frontend/`, DR-042) |
+| react-router | 8.5.5 | |
+| TanStack Query | 5.108.9 | `@tanstack/react-query` |
+| @stomp/stompjs | 7.5.0 | |
+| Vite / @vitejs/plugin-react | 8.4.5 / 6.4.0 | |
+| TypeScript | 7.1.2 | |
+| Vitest | 5.1.2 | |
+| Playwright | 1.66.1 | `@playwright/test`, Chromium only |
 
 ### Chosen now, added in a later phase
 
@@ -56,7 +65,6 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 |---|---|---|
 | Micrometer / Micrometer Tracing | 1.18.1 / 1.8.1 | 8 (Boot BOM) |
 | OpenTelemetry | 1.68.0 | 8 (Boot BOM) |
-| Node | 24 | 7 (the exact version is pinned in `.nvmrc` when the frontend is created) |
 
 Each version is checked again when its phase begins.
 
@@ -200,6 +208,38 @@ TABLETAP_URL=http://localhost:8080 scripts/demo-data.sh
 - It refuses any URL whose host is not `localhost`, `127.0.0.1` or `::1`, so it cannot load demo data into a hosted deployment. It is not part of the application or its Docker image.
 - Running it again is safe: it signs in instead of signing up, the menu import changes nothing, and existing tables are kept.
 - Needs `curl` and `python3` (both are in Ubuntu by default).
+
+## Frontend
+
+The web app is in `frontend/`: React, TypeScript and Vite (DR-042). One app serves the diner screens (`/t/<table token>`), the kitchen display (`/kitchen`), the waiter screens (`/waiter`) and the owner dashboard (`/owner`); staff sign in at `/login`, and new owners sign up at `/signup`.
+
+```bash
+nvm use                           # Node 24, from .nvmrc
+cd frontend && npm ci
+npm run dev                       # http://localhost:5173; /api and /ws go to the combined app on :8080
+npm test                          # Vitest unit tests
+npm run build                     # type-check and production build into frontend/dist
+```
+
+`TABLETAP_BACKEND` points the dev server at another backend (default `http://localhost:8080`).
+
+**End-to-end flows (Playwright).** They run against the combined app with the Café Aroma demo data and the dev server, and read diner codes and invite links from the app's log, as a person would from their email. There is no test-only route in the app.
+
+```bash
+java -jar apps/combined/target/tabletap.jar > logs/combined.log 2>&1 &   # combined,local; emails go to the log
+scripts/demo-data.sh
+cd frontend && npx playwright install chromium   # once
+npm run dev &
+npm run e2e
+```
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `TABLETAP_E2E_URL` | `http://localhost:5173` | The web app |
+| `TABLETAP_E2E_APP_LOG` | `../logs/combined.log` | The app's log, where the local profile prints emails |
+| `TABLETAP_E2E_OWNER_PASSWORD_FILE` | `../logs/demo-owner-password` | The demo owner's password (or set `DEMO_OWNER_PASSWORD`) |
+
+Each run adds a table, a kitchen and a waiter account to Café Aroma, and signs up one new restaurant, all with names unique to the run.
 
 ## API so far
 

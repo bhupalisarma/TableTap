@@ -1,6 +1,6 @@
 # Phase log
 
-## Phase 7: Frontend (in progress)
+## Phase 7: Frontend (waiting for review)
 
 Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md`), to be built from 7a to 7e unattended. The backend is not changed in this phase. Anything that needs the owner's decision is left as a visible "Needs decision" placeholder with a TODO naming the issue, and listed here.
 
@@ -50,6 +50,25 @@ Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md
 - **Look check:** 7 screens. Fixed: the "Import CSV" outline button was 2 px short, the "Sold out" label sat 6 px high, and "Choose another file" lacked its underline. No visible differences remain.
 - **Tests:** 45 unit tests (6 new: today's range, rupee and stock parsing, the import wording).
 - **Choices where the design is silent:** the CSV screen before a file is chosen, the "+ Section" form, the "Add table" form, and "Show more" use the drawn styles. The orders screen shows today only, as no date picker is drawn. A CSV cell that could not be read (for example a type of "nv") shows "—", because the preview returns the parsed value, not the raw text.
+
+### 7e. Tests
+- **Unit tests (Vitest):** 45 in 9 files, all passing: money formatting, role routing, error mapping, the resend countdown, cart, split state, order progress and labels, kitchen columns and table tiles, and the owner helpers.
+- **End-to-end flows (Playwright),** against the combined app with the Café Aroma demo data, through the Vite dev server. 2 flows, both passing on three runs in a row:
+  - A diner signs in with the emailed code, orders two dishes; the kitchen accepts, starts preparing and marks it ready (seen live by the diner); the waiter serves it; the diner splits the bill equally and asks for it; the waiter sees the split and marks it paid, and the diner sees the visit end. The kitchen and waiter accept their invites in the app first.
+  - A new owner signs up, imports a CSV with a bad price (the import stays disabled with "Fix row 2…"), then the fixed file, adds a table and sees its QR code from the backend, and invites a waiter.
+- Codes and invite links are read from the app's log, as the backend's end-to-end test does. There is no test-only route. The demo owner's password is read from its file and never printed.
+- **Found by the flows:** the import button counted only the valid rows ("Import 1 dish" for a two-row file). It now counts every row while the file has errors, as the design does, and the server's count once it is valid.
+- Not covered by a flow: the split by items (unit tests cover its state), and the call-waiter alert.
+- **README:** a Frontend section (run, unit tests, build, end-to-end flows and their variables) and the frontend versions.
+
+### Where the code and the spec or screens differ (the code wins)
+- Demo table labels are "T4" and "Patio-1"; the screens' "Table 4" is sample data.
+- The diner joins the table's session from the menu area (`POST /api/v1/diner/session`) right after signing in.
+- `OTP_COOLDOWN` on the first code request goes straight to the code step, since a code was already sent.
+- `ITEMS_UNAVAILABLE` shows the same "Not enough … is left" message as `INSUFFICIENT_STOCK`; both name the dishes from `details.itemIds`.
+- The CSV preview returns parsed values, so a cell that could not be read (such as a type of "nv") shows "—", not the raw text.
+- Editing a dish is up to three requests (details, availability, stock): the API has no single update for all three.
+- The owner orders screen shows today (the browser's midnight to the next); the API takes any range, but the design draws no picker.
 
 ## Phase 6.8: Backend changes the frontend needs (approved 2026-12-23)
 

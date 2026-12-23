@@ -168,7 +168,7 @@ export function MenuImport() {
       {preview && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           <button type="button" className="o-btn o-btn-48" disabled={!preview.valid || busy} onClick={() => void confirm()}>
-            Import {plural(preview.summary.dishes, "dish", "dishes")}
+            Import {plural(preview.valid ? preview.summary.dishes : rows.length, "dish", "dishes")}
           </button>
           {!preview.valid && bad.length > 0 && (
             <span style={{ fontSize: 13, color: "#6F5F54" }}>Fix {rowsText(bad.map((r) => r.row))} in your file, then choose it again.</span>
