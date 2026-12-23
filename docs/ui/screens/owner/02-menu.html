@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner menu · TableTap design</title>
+<!-- TableTap UI design. Artboard size 1440x900. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#B5543A}a:hover{color:#8E3F2B}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #EAE0D4;border-radius:16px;background:#FFFFFF}
+.t th,.t td{padding:14px 16px;text-align:left;border-bottom:1px solid #EAE0D4;font-size:14px}
+.t thead th{font-size:12px;font-weight:500;color:#6F5F54;background:#F8F2EA}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-wrap: wrap; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A">
+<nav aria-label="Owner" style="flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 28px 20px; border-right: 1px solid #EAE0D4; display: flex; flex-direction: column; gap: 4px">
+<span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">TableTap</span>
+<span style="font-size: 12px; color: #6F5F54; margin: 2px 0 24px">Café Aroma · Owner</span>
+<a href="01-orders.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Orders</a>
+<a href="02-menu.html" aria-current="page" style="padding: 10px 12px; border-radius: 10px; background: #F3E6DA; color: #8E3F2B; text-decoration: none; font-size: 14px; font-weight: 500">Menu</a>
+<a href="06-tables-and-qr-codes.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Tables and QR codes</a>
+<a href="07-staff.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Staff</a>
+<button type="button" style="margin-top: auto; height: 40px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #6F5F54; font-size: 14px; text-align: left">Sign out</button>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px 48px">
+<div style="max-width: 1100px; display: flex; flex-direction: column; gap: 22px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+<div>
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 44px; line-height: 1">Menu</h1>
+<p style="margin: 6px 0 0; font-size: 14px; color: #6F5F54">Availability changes show on diners' phones straight away. Other edits show the next time their menu loads.</p>
+</div>
+<div style="display: flex; gap: 10px">
+<a href="04-csv-import.html" style="height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid #2B201A; color: #2B201A; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px; text-decoration: none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"></path></svg>Import CSV</a>
+<button style="height: 44px; padding: 0 18px; border-radius: 999px; border: none; background: #2B201A; color: #FBF7F1; font-size: 14px; font-weight: 500">Add dish</button>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button style="height: 36px; padding: 0 16px; border-radius: 999px; border: none; background: #B5543A; color: #FFFFFF; font-size: 13px; font-weight: 500">Starters · 4</button>
+<button style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Mains · 6</button>
+<button style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Breads · 3</button>
+<button style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Drinks · 5</button>
+<button style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px dashed #DCCFBF; background: transparent; color: #6F5F54; font-size: 13px">+ Section</button>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 720px">
+<thead><tr>
+<th scope="col" style="width: 34%">Dish</th>
+<th scope="col" style="width: 12%">Price</th>
+<th scope="col" style="width: 12%">Type</th>
+<th scope="col" style="width: 16%">Available</th>
+<th scope="col" style="width: 14%">Stock</th>
+<th scope="col" style="width: 12%"><br></th>
+</tr></thead>
+<tbody>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="font-family: 'Cormorant Garamond', serif; font-size: 19px; font-weight: 600">Paneer tikka</div><div style="font-size: 12px; color: #6F5F54; margin-top: 2px">Charred cottage cheese, mint chutney</div></th>
+<td>₹240</td>
+<td><span style="color: #2F5E2B">Veg</span></td>
+<td><button role="switch" aria-checked="true" aria-label="Paneer tikka available" style="width: 44px; height: 26px; border-radius: 999px; border: none; background: #B5543A; position: relative; padding: 0"><span style="position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF"></span></button></td>
+<td>18 left</td>
+<td style="text-align: right"><a href="03-add-or-edit-dish.html" style="font-size: 13px">Edit</a></td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="font-family: 'Cormorant Garamond', serif; font-size: 19px; font-weight: 600">Hara bhara kebab</div><div style="font-size: 12px; color: #6F5F54; margin-top: 2px">Spinach and pea patties</div></th>
+<td>₹210</td>
+<td><span style="color: #2F5E2B">Veg</span></td>
+<td><button role="switch" aria-checked="true" aria-label="Hara bhara kebab available" style="width: 44px; height: 26px; border-radius: 999px; border: none; background: #B5543A; position: relative; padding: 0"><span style="position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF"></span></button></td>
+<td style="color: #6F5F54">Not tracked</td>
+<td style="text-align: right"><a href="03-add-or-edit-dish.html" style="font-size: 13px">Edit</a></td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="font-family: 'Cormorant Garamond', serif; font-size: 19px; font-weight: 600">Chicken 65</div><div style="font-size: 12px; color: #6F5F54; margin-top: 2px">Fiery fried chicken, curry leaves</div></th>
+<td>₹280</td>
+<td><span style="color: #8E3F2B">Non-veg</span></td>
+<td><button role="switch" aria-checked="false" aria-label="Chicken 65 available" style="width: 44px; height: 26px; border-radius: 999px; border: none; background: #DCCFBF; position: relative; padding: 0"><span style="position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF"></span></button><span style="margin-left: 8px; font-size: 12px; color: #8E3F2B">Sold out</span></td>
+<td>0 left</td>
+<td style="text-align: right"><a href="03-add-or-edit-dish.html" style="font-size: 13px">Edit</a></td>
+</tr>
+<tr>
+<th scope="row" style="font-weight: 400"><div style="font-family: 'Cormorant Garamond', serif; font-size: 19px; font-weight: 600">Dahi puri</div><div style="font-size: 12px; color: #6F5F54; margin-top: 2px">Crisp shells, sweet curd, tamarind</div></th>
+<td>₹160</td>
+<td><span style="color: #2F5E2B">Veg</span></td>
+<td><button role="switch" aria-checked="true" aria-label="Dahi puri available" style="width: 44px; height: 26px; border-radius: 999px; border: none; background: #B5543A; position: relative; padding: 0"><span style="position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF"></span></button></td>
+<td>6 left</td>
+<td style="text-align: right"><a href="03-add-or-edit-dish.html" style="font-size: 13px">Edit</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</main>
+</div>
+</body>
+</html>

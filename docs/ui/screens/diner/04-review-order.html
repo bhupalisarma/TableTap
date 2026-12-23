@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review order · TableTap design</title>
+<!-- TableTap UI design. Artboard size 390x844. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#B5543A}a:hover{color:#8E3F2B}
+</style>
+</head>
+<body>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A; box-sizing: border-box">
+<div style="padding: 20px 24px 0; display: flex; align-items: center; justify-content: space-between">
+<a href="03-menu.html" aria-label="Back to menu" style="width: 44px; height: 44px; margin-left: -10px; display: flex; align-items: center; justify-content: center; color: #2B201A"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a>
+<span style="font-size: 12px; color: #6F5F54">Table 4</span>
+</div>
+<div style="padding: 16px 24px 0">
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 40px; line-height: 1.05">Your order</h1>
+<p style="margin: 6px 0 0; font-size: 13px; color: #6F5F54">Goes straight to the kitchen when you place it.</p>
+</div>
+<div style="padding: 20px 24px 0">
+<div style="border-bottom: 1px solid #EAE0D4; padding-bottom: 14px">
+<div style="display: flex; align-items: center; gap: 14px; padding: 16px 0 10px">
+<div style="flex: 1; min-width: 0">
+<h2 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 600; font-size: 20px">Paneer tikka</h2>
+<p style="margin: 4px 0 0; font-size: 13px; color: #6F5F54">₹240 each</p>
+</div>
+<div style="display: flex; align-items: center; gap: 4px; border: 1px solid #B5543A; border-radius: 999px; height: 40px; padding: 0 4px">
+<button aria-label="Remove one paneer tikka" style="width: 32px; height: 32px; border: none; background: transparent; color: #B5543A; font-size: 18px">−</button>
+<span style="min-width: 16px; text-align: center; font-size: 14px; font-weight: 500; color: #8E3F2B">1</span>
+<button aria-label="Add one paneer tikka" style="width: 32px; height: 32px; border: none; background: transparent; color: #B5543A; font-size: 18px">+</button>
+</div>
+<span style="width: 56px; text-align: right; font-size: 14px; font-weight: 500">₹240</span>
+</div>
+<label for="note-paneer" style="display: block; font-size: 12px; font-weight: 500; color: #6F5F54; margin-bottom: 6px">Note for the kitchen</label>
+<input id="note-paneer" type="text" value="Less spicy, no onion" style="width: 100%; height: 42px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid #DCCFBF; background: #FFFFFF; font-family: Inter, sans-serif; font-size: 14px; color: #2B201A">
+</div>
+<div style="border-bottom: 1px solid #EAE0D4; padding-bottom: 14px">
+<div style="display: flex; align-items: center; gap: 14px; padding: 16px 0 10px">
+<div style="flex: 1; min-width: 0">
+<h2 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 600; font-size: 20px">Garlic naan</h2>
+<p style="margin: 4px 0 0; font-size: 13px; color: #6F5F54">₹50 each</p>
+</div>
+<div style="display: flex; align-items: center; gap: 4px; border: 1px solid #B5543A; border-radius: 999px; height: 40px; padding: 0 4px">
+<button aria-label="Remove one garlic naan" style="width: 32px; height: 32px; border: none; background: transparent; color: #B5543A; font-size: 18px">−</button>
+<span style="min-width: 16px; text-align: center; font-size: 14px; font-weight: 500; color: #8E3F2B">2</span>
+<button aria-label="Add one garlic naan" style="width: 32px; height: 32px; border: none; background: transparent; color: #B5543A; font-size: 18px">+</button>
+</div>
+<span style="width: 56px; text-align: right; font-size: 14px; font-weight: 500">₹100</span>
+</div>
+<button style="border: none; background: transparent; padding: 4px 0; color: #B5543A; font-size: 13px; text-decoration: underline">Add a note for the kitchen</button>
+</div>
+<div style="margin-top: 24px; padding: 16px 18px; border-radius: 16px; background: #F3EBE1">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #6F5F54">3 items</span><span style="font-weight: 500">₹340</span></div>
+<p style="margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: #6F5F54">You pay at the counter at the end. Anyone at your table can see this order.</p>
+</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 20px 26px; background: #FBF7F1; border-top: 1px solid #EAE0D4">
+<a href="05-order-status.html" style="display: flex; align-items: center; justify-content: center; height: 56px; border-radius: 999px; background: #2B201A; color: #FBF7F1; font-size: 15px; font-weight: 500; text-decoration: none">Place order · ₹340</a>
+</div>
+</div>
+</body>
+</html>

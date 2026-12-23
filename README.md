@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data), 6.6 (staff reactivation) and 6.7 (four backend changes from the design review) are approved, and Phase 6.8 (five backend changes the frontend needs) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data), 6.6 (staff reactivation), 6.7 (four backend changes from the design review) and 6.8 (five backend changes the frontend needs) are approved, and Phase 7 (the frontend) is in progress. Observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 

@@ -1,0 +1,18 @@
+section,name,description,price,veg,available,stock
+Coffee,Espresso,"Single shot, dark roast",120,yes,yes,
+Coffee,Cappuccino,"Espresso, steamed milk and foam",180,yes,yes,
+Coffee,Café Latte,Espresso with plenty of steamed milk,190,yes,yes,
+Coffee,Cold Brew,"Steeped for 18 hours, served over ice",220,yes,yes,15
+Coffee,Filter Kaapi,South Indian filter coffee with chicory,110,yes,yes,
+Tea,Masala Chai,"Assam tea with ginger, cardamom and cloves",90,yes,yes,
+Tea,Darjeeling First Flush,Light and floral; served without milk,160,yes,yes,
+Tea,Iced Lemon Tea,,140,yes,yes,
+Breakfast,Masala Omelette,"Three eggs, onion, chilli and coriander, with toast",210,no,yes,
+Breakfast,Poha,Flattened rice with peanuts and curry leaves,130,yes,yes,
+Breakfast,Avocado Toast,"Sourdough, smashed avocado, chilli flakes",320,yes,yes,10
+Sandwiches,Chicken Club,"Grilled chicken, egg, lettuce and tomato",340,no,yes,
+Sandwiches,Paneer Tikka Sandwich,Tandoori paneer with mint mayo,280,yes,yes,
+Sandwiches,Bombay Masala Toast,"Spiced potato, beetroot and green chutney",190,yes,yes,
+Desserts,Chocolate Brownie,Warm brownie with a scoop of vanilla ice cream,220,yes,yes,12
+Desserts,Tiramisu,"Mascarpone, espresso and cocoa",290,yes,yes,8
+Desserts,Blueberry Cheesecake,,310,yes,no,

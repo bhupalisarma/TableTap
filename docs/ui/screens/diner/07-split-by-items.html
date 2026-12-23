@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bill split by items · TableTap design</title>
+<!-- TableTap UI design. Artboard size 390x844. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#B5543A}a:hover{color:#8E3F2B}
+.p{height:32px;padding:0 12px;border-radius:999px;font-size:12px;border:1px solid #E2D6C8;background:transparent;color:#6F5F54}
+.p[aria-pressed="true"]{border-color:#B5543A;background:#B5543A;color:#FFFFFF;font-weight:500}
+.r{padding:12px 0;border-bottom:1px solid #EAE0D4}
+</style>
+</head>
+<body>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A; box-sizing: border-box">
+<div style="padding: 20px 24px 0; display: flex; align-items: center; justify-content: space-between">
+<a href="05-order-status.html" aria-label="Back to orders" style="width: 44px; height: 44px; margin-left: -10px; display: flex; align-items: center; justify-content: center; color: #2B201A"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a>
+<span style="font-size: 12px; color: #6F5F54">Table 4 · Bill open</span>
+</div>
+<div style="padding: 4px 24px 0; text-align: center">
+<p style="margin: 0; font-size: 11px; letter-spacing: 0.22em; color: #B5543A">TABLE TOTAL</p>
+<p style="margin: 4px 0 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 44px; line-height: 1">₹740</p>
+</div>
+<div role="radiogroup" aria-label="How to split" style="margin: 16px 24px 0; padding: 4px; border-radius: 999px; background: #F3EBE1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px">
+<button role="radio" aria-checked="false" style="height: 40px; border-radius: 999px; border: none; background: transparent; color: #6F5F54; font-size: 13px">Whole table</button>
+<a href="06-bill-and-split.html" role="radio" aria-checked="false" style="height: 40px; border-radius: 999px; color: #6F5F54; font-size: 13px; display: flex; align-items: center; justify-content: center; text-decoration: none">Equally</a>
+<button role="radio" aria-checked="true" style="height: 40px; border-radius: 999px; border: none; background: #FFFFFF; color: #2B201A; font-size: 13px; font-weight: 500">By items</button>
+</div>
+<p style="margin: 14px 24px 0; font-size: 13px; line-height: 1.5; color: #6F5F54">Each item starts with whoever ordered it. Tap more people to share it equally.</p>
+<div style="margin: 6px 24px 0; border-top: 1px solid #EAE0D4">
+<div class="r">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span>1 × Paneer tikka</span><span>₹240</span></div>
+<div role="group" aria-label="Who had Paneer tikka" style="display: flex; gap: 6px; margin-top: 8px"><button class="p" aria-pressed="true">Diner 1 (you)</button><button class="p" aria-pressed="false">Diner 2</button><button class="p" aria-pressed="false">Diner 3</button></div>
+</div>
+<div class="r">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span>2 × Garlic naan</span><span>₹100</span></div>
+<div role="group" aria-label="Who had Garlic naan" style="display: flex; gap: 6px; margin-top: 8px"><button class="p" aria-pressed="true">Diner 1 (you)</button><button class="p" aria-pressed="false">Diner 2</button><button class="p" aria-pressed="false">Diner 3</button></div>
+</div>
+<div class="r">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span>1 × Chicken 65</span><span>₹280</span></div>
+<div role="group" aria-label="Who had Chicken 65" style="display: flex; gap: 6px; margin-top: 8px"><button class="p" aria-pressed="false">Diner 1 (you)</button><button class="p" aria-pressed="true">Diner 2</button><button class="p" aria-pressed="false">Diner 3</button></div>
+</div>
+<div class="r">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span>2 × Masala chai</span><span>₹120</span></div>
+<div role="group" aria-label="Who had Masala chai" style="display: flex; gap: 6px; margin-top: 8px"><button class="p" aria-pressed="false">Diner 1 (you)</button><button class="p" aria-pressed="true">Diner 2</button><button class="p" aria-pressed="true">Diner 3</button><span style="margin-left: auto; align-self: center; font-size: 12px; color: #6F5F54">₹60 each</span></div>
+</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 20px 26px; background: #FBF7F1; border-top: 1px solid #EAE0D4">
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; text-align: center">
+<div><p style="margin: 0; font-size: 12px; color: #6F5F54">Diner 1 (you)</p><p style="margin: 2px 0 0; font-size: 16px; font-weight: 500">₹340</p></div>
+<div><p style="margin: 0; font-size: 12px; color: #6F5F54">Diner 2</p><p style="margin: 2px 0 0; font-size: 16px; font-weight: 500">₹340</p></div>
+<div><p style="margin: 0; font-size: 12px; color: #6F5F54">Diner 3</p><p style="margin: 2px 0 0; font-size: 16px; font-weight: 500">₹60</p></div>
+</div>
+<button style="width: 100%; height: 56px; border-radius: 999px; border: none; background: #2B201A; color: #FBF7F1; font-size: 15px; font-weight: 500">Ask waiter for the bill</button>
+</div>
+</div>
+</body>
+</html>

@@ -1,6 +1,24 @@
 # Phase log
 
-## Phase 6.8: Backend changes the frontend needs (awaiting approval)
+## Phase 7: Frontend (in progress)
+
+Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md`), to be built from 7a to 7e unattended. The backend is not changed in this phase. Anything that needs the owner's decision is left as a visible "Needs decision" placeholder with a TODO naming the issue, and listed here.
+
+### 7a. Setup and look
+- **Skeleton:** `frontend/` (DR-042), Node 24 (`.nvmrc`), React 19, Vite 8, TypeScript 7, react-router 8, TanStack Query 5, `@stomp/stompjs` 7, Vitest 5 and Playwright 1.66. These are the libraries the brief lists, and no others. `docs/ui/` is committed with this part.
+- **Design tokens** (light and dark) and shared styles in `src/styles.css`. Shared components: pill buttons, inputs, cards, badges, banners, the problem-screen frame, the staff sign-in frame, the owner sidebar, and the quiet loading and "Needs decision" placeholders.
+- **Routing** as in UI-SPEC section 2. Staff are sent to their screen by `user.role`. A staff area refuses other roles and sends them to their own screen.
+- **Auth and API layer (DR-041):** the access token is kept in memory and the refresh token in `sessionStorage`. The app refreshes before expiry and once after a 401, and after a reload restores the user with `GET /api/v1/staff/me`. Errors are read in the API's one format. Every code in the spec maps to its screen or message, and anything else gets one calm message. Money is shown as ₹240, or ₹246.67 when there are paise.
+- **Realtime client:** STOMP at `/ws` with the access token on CONNECT. It reconnects on its own. After a reconnect or a token refresh it subscribes again and tells the screens to re-fetch, and it exposes the connection state for the connection-lost banner. A `TABLE_ACCESS_REVOKED` ERROR frame stops it and shows the QR problem screen.
+- **Screens:** staff sign in, owner sign-up, accept invite (with "Your name") and its three problem screens (08, 09, 10), the diner scan-and-sign-in and email-code screens, and their problem screens (01, 02 inline, 03 with the resend countdown from `Retry-After`).
+- **Look check:** all 11 screens were compared with their designs at the artboard size. Two differences were fixed: the code digits were 4 px shorter (the design's inputs keep the browser's content-box sizing), and the dev server served stale styles from the Windows drive, so it now polls for changes. No visible differences remain in these 11 screens.
+- **Tests:** 13 unit tests (money, role routing, error mapping, countdown). The production build passes.
+- **Choices where the design is silent:**
+  - Accepting a waiter's invite says "Join {restaurant} as a waiter" with "Accept and open tables". The design draws the kitchen version only.
+  - Inline errors appear above the submit button.
+  - When the resend countdown ends, the code screen offers "Resend code".
+
+## Phase 6.8: Backend changes the frontend needs (approved 2026-12-23)
 
 Requested by the owner after the Phase 7a check found screens that need data the API did not give. Done in the order given, each inside its owning module plus the shared event types. The frontend folder and `.nvmrc` were left as they were and are not in this commit.
 

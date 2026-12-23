@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen display · TableTap design</title>
+<!-- TableTap UI design. Artboard size 1194x834. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<div style="width: 1194px; height: 834px; overflow: hidden; background: #1D1714; font-family: Inter, sans-serif; color: #F4EAE0; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 20px">
+<header style="display: flex; align-items: center; justify-content: space-between">
+<div style="display: flex; align-items: baseline; gap: 14px">
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 34px">Kitchen</h1>
+<span style="font-size: 13px; color: #B9A99C">Café Aroma</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #7DBA6F"><span style="width: 8px; height: 8px; border-radius: 50%; background: #7DBA6F"></span>Live</span>
+</div>
+<div style="display: flex; gap: 10px">
+<button style="height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid #3A2F29; background: transparent; color: #F4EAE0; font-size: 14px">Light mode</button>
+<button style="height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid #3A2F29; background: transparent; color: #B9A99C; font-size: 14px">Sign out</button>
+</div>
+</header>
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px">
+<section style="display: flex; flex-direction: column; gap: 12px; min-height: 0">
+<h2 style="margin: 0; font-size: 13px; letter-spacing: 0.14em; color: #E08A6F; font-weight: 500">NEW · 2</h2>
+<article style="background: #2A221D; border: 1px solid #E08A6F; border-radius: 16px; padding: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600">Table 4</span><span style="font-size: 12px; color: #B9A99C">Order 12 · 1 min</span></div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+<li>1 × Paneer tikka<span style="display: block; margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: #3A2C24; font-size: 13px; color: #F4D9CC">Note: less spicy, no onion</span></li><li>2 × Garlic naan</li>
+</ul>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px">
+<button style="height: 48px; border-radius: 12px; border: 1px solid #3A2F29; background: transparent; color: #F4EAE0; font-size: 14px">Reject</button>
+<button style="height: 48px; border-radius: 12px; border: none; background: #E08A6F; color: #1D1714; font-size: 14px; font-weight: 500">Accept</button>
+</div>
+</article>
+<article style="background: #2A221D; border: 1px solid #3A2F29; border-radius: 16px; padding: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600">Table 9</span><span style="font-size: 12px; color: #B9A99C">Order 14 · just now</span></div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+<li>2 × Masala chai</li>
+</ul>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px">
+<button style="height: 48px; border-radius: 12px; border: 1px solid #3A2F29; background: transparent; color: #F4EAE0; font-size: 14px">Reject</button>
+<button style="height: 48px; border-radius: 12px; border: none; background: #E08A6F; color: #1D1714; font-size: 14px; font-weight: 500">Accept</button>
+</div>
+</article>
+</section>
+<section style="display: flex; flex-direction: column; gap: 12px; min-height: 0">
+<h2 style="margin: 0; font-size: 13px; letter-spacing: 0.14em; color: #F4EAE0; font-weight: 500">PREPARING · 2</h2>
+<article style="background: #2A221D; border: 1px solid #3A2F29; border-radius: 16px; padding: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600">Table 2</span><span style="font-size: 12px; color: #B9A99C">Order 10 · 9 min</span></div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+<li>1 × Butter chicken</li><li>3 × Garlic naan</li><li>1 × Dal makhani</li>
+</ul>
+<button style="width: 100%; margin-top: 14px; height: 48px; border-radius: 12px; border: none; background: #F4EAE0; color: #1D1714; font-size: 14px; font-weight: 500">Mark ready</button>
+</article>
+<article style="background: #2A221D; border: 1px solid #3A2F29; border-radius: 16px; padding: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600">Table 2</span><span style="font-size: 12px; color: #B9A99C"><span style="margin-right: 8px; padding: 2px 8px; border-radius: 999px; border: 1px solid #3A2F29; color: #F4EAE0">Accepted</span>Order 11 · 2 min</span></div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+<li>2 × Hara bhara kebab</li>
+</ul>
+<button style="width: 100%; margin-top: 14px; height: 48px; border-radius: 12px; border: none; background: #F4EAE0; color: #1D1714; font-size: 14px; font-weight: 500">Start preparing</button>
+</article>
+</section>
+<section style="display: flex; flex-direction: column; gap: 12px; min-height: 0">
+<h2 style="margin: 0; font-size: 13px; letter-spacing: 0.14em; color: #7DBA6F; font-weight: 500">READY · 2</h2>
+<article style="background: #22291F; border: 1px solid #3B5233; border-radius: 16px; padding: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600">Table 6</span><span style="font-size: 12px; color: #B9C9AF">Order 9 · ready 2 min</span></div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+<li>2 × Paneer tikka</li><li>1 × Masala chai</li>
+</ul>
+<p style="margin: 14px 0 0; font-size: 13px; color: #B9C9AF">Waiting for a waiter to serve</p>
+</article>
+<article style="background: #22291F; border: 1px solid #3B5233; border-radius: 16px; padding: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600">Table 7</span><span style="font-size: 12px; color: #B9C9AF">Order 13 · ready 1 min</span></div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+<li>3 × Masala chai</li>
+</ul>
+<p style="margin: 14px 0 0; font-size: 13px; color: #B9C9AF">Waiting for a waiter to serve</p>
+</article>
+</section>
+</div>
+</div>
+</body>
+</html>

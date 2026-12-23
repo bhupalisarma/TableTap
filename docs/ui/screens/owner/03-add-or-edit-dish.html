@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit dish · TableTap design</title>
+<!-- TableTap UI design. Artboard size 1440x900. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#B5543A}a:hover{color:#8E3F2B}
+.in{height:48px;box-sizing:border-box;padding:0 14px;border-radius:12px;border:1px solid #DCCFBF;background:#FFFFFF;font-family:Inter,sans-serif;font-size:15px;color:#2B201A;width:100%}
+.lb{font-size:13px;font-weight:500}
+.f{display:flex;flex-direction:column;gap:8px;min-width:0}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-wrap: wrap; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A">
+<nav aria-label="Owner" style="flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 28px 20px; border-right: 1px solid #EAE0D4; display: flex; flex-direction: column; gap: 4px">
+<span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">TableTap</span>
+<span style="font-size: 12px; color: #6F5F54; margin: 2px 0 24px">Café Aroma · Owner</span>
+<a href="01-orders.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Orders</a>
+<a href="02-menu.html" aria-current="page" style="padding: 10px 12px; border-radius: 10px; background: #F3E6DA; color: #8E3F2B; text-decoration: none; font-size: 14px; font-weight: 500">Menu</a>
+<a href="06-tables-and-qr-codes.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Tables and QR codes</a>
+<a href="07-staff.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Staff</a>
+<button type="button" style="margin-top: auto; height: 40px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #6F5F54; font-size: 14px; text-align: left">Sign out</button>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px 48px">
+<form style="max-width: 640px; display: flex; flex-direction: column; gap: 20px">
+<a href="02-menu.html" style="font-size: 13px; text-decoration: none">← Back to menu</a>
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 44px; line-height: 1">Edit dish</h1>
+<div class="f"><label class="lb" for="dish-name">Name</label><input class="in" id="dish-name" type="text" value="Paneer tikka"></div>
+<div class="f"><label class="lb" for="dish-desc">Description <span style="font-weight: 400; color: #6F5F54">(optional)</span></label><textarea id="dish-desc" rows="2" class="in" style="height: auto; padding: 12px 14px; resize: vertical; line-height: 1.5">Charred cottage cheese, mint chutney</textarea></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+<div class="f"><label class="lb" for="dish-section">Section</label>
+<select class="in" id="dish-section"><option selected>Starters</option><option>Mains</option><option>Breads</option><option>Drinks</option></select></div>
+<div class="f"><label class="lb" for="dish-price">Price (₹)</label><input class="in" id="dish-price" type="text" inputmode="decimal" value="240"></div>
+</div>
+<fieldset style="border: none; margin: 0; padding: 0">
+<legend class="lb" style="padding: 0; margin-bottom: 8px">Type</legend>
+<div style="display: flex; gap: 8px">
+<button type="button" aria-pressed="true" style="height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid #3F7D3A; background: #FFFFFF; color: #2F5E2B; font-size: 14px; font-weight: 500">Veg</button>
+<button type="button" aria-pressed="false" style="height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid #DCCFBF; background: transparent; color: #2B201A; font-size: 14px">Non-veg</button>
+<button type="button" aria-pressed="false" style="height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid #DCCFBF; background: transparent; color: #6F5F54; font-size: 14px">Not stated</button>
+</div>
+</fieldset>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EAE0D4">
+<div><p style="margin: 0; font-size: 14px; font-weight: 500">Available</p><p style="margin: 2px 0 0; font-size: 12px; color: #6F5F54">Turn off to show it as sold out.</p></div>
+<button type="button" role="switch" aria-checked="true" aria-label="Available" style="width: 44px; height: 26px; border-radius: 999px; border: none; background: #B5543A; position: relative; padding: 0; flex: none"><span style="position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF"></span></button>
+</div>
+<div class="f" style="max-width: 300px"><label class="lb" for="dish-stock">Stock <span style="font-weight: 400; color: #6F5F54">(optional)</span></label><input class="in" id="dish-stock" type="text" inputmode="numeric" value="18" aria-describedby="stock-help"><p id="stock-help" style="margin: 0; font-size: 12px; color: #6F5F54">Leave empty if you don't track stock.</p></div>
+<div style="display: flex; gap: 10px; margin-top: 6px">
+<button type="submit" style="height: 48px; padding: 0 24px; border-radius: 999px; border: none; background: #2B201A; color: #FBF7F1; font-size: 14px; font-weight: 500">Save changes</button>
+<a href="02-menu.html" style="height: 48px; padding: 0 22px; border-radius: 999px; border: 1px solid #E2D6C8; color: #2B201A; font-size: 14px; display: flex; align-items: center; text-decoration: none">Cancel</a>
+</div>
+</form>
+</main>
+</div>
+</body>
+</html>

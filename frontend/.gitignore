@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Playwright output and the design-comparison screenshots (not committed)
+test-results/
+playwright-report/
+screenshots/

@@ -1,0 +1,176 @@
+/* TableTap design tokens (docs/ui/UI-SPEC.md, section 1) and the shared component styles.
+   Values are copied from the screens in docs/ui/screens/. */
+
+:root {
+  --font-display: "Cormorant Garamond", serif;
+  --font-body: Inter, sans-serif;
+
+  --bg: #FBF7F1;
+  --panel: #F3EBE1;
+  --table-head: #F8F2EA;
+  --text: #2B201A;
+  --text-2: #6F5F54;
+  --muted: #7A6A5E;
+  --sold-out: #7D6E63;
+  --border: #E2D6C8;
+  --border-light: #EAE0D4;
+  --input-border: #DCCFBF;
+  --accent: #B5543A;
+  --accent-dark: #8E3F2B;
+  --veg: #3F7D3A;
+  --veg-text: #2F5E2B;
+  --success-fill: #E3EEDC;
+  --success-border: #C2D8B6;
+  --warn-fill: #FBEFEA;
+  --warn-badge: #F6E3DA;
+  --card: #FFFFFF;
+  --primary: #2B201A;
+  --on-primary: #FBF7F1;
+  --focus: #B5543A;
+}
+
+[data-theme="dark"] {
+  --bg: #1D1714;
+  --card: #2A221D;
+  --panel: #2A221D;
+  --text: #F4EAE0;
+  --text-2: #B9A99C;
+  --muted: #A89888;
+  --sold-out: #A89888;
+  --border: #3A2F29;
+  --border-light: #332A24;
+  --input-border: #3A2F29;
+  --accent: #E08A6F;
+  --accent-dark: #EBA58E;
+  --veg: #7DBA6F;
+  --veg-text: #7DBA6F;
+  --primary: #F4EAE0;
+  --on-primary: #1D1714;
+  --focus: #E08A6F;
+}
+
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+#root { min-height: 100dvh; }
+button { font-family: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-dark); }
+input, select, textarea { font-family: var(--font-body); }
+
+/* Visible focus for keyboard users on every control. */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* ---- typography ---- */
+.display { font-family: var(--font-display); font-weight: 500; }
+.brand { font-family: var(--font-display); font-weight: 600; }
+.kicker { margin: 0; font-size: 11px; letter-spacing: 0.22em; color: var(--accent); }
+
+/* ---- forms ---- */
+.label { font-size: 13px; font-weight: 500; }
+.input {
+  height: 50px; box-sizing: border-box; padding: 0 16px; border-radius: 12px;
+  border: 1px solid var(--input-border); background: #FFFFFF;
+  font-size: 15px; color: #2B201A; width: 100%;
+}
+.input[readonly] { border-color: #E2D6C8; background: #F3EBE1; color: #6F5F54; }
+.input[aria-invalid="true"] { border: 1.5px solid #B5543A; }
+.help { margin: 0; font-size: 12px; color: var(--text-2); }
+.field-error { margin: 0; font-size: 13px; font-weight: 500; color: #8E3F2B; }
+
+/* ---- buttons: real buttons, pill-shaped ---- */
+.btn {
+  height: 56px; border-radius: 999px; border: none; padding: 0 22px;
+  font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center;
+  text-decoration: none; box-sizing: border-box; white-space: nowrap;
+}
+.btn-primary { background: var(--primary); color: var(--on-primary); }
+.btn-primary:hover { color: var(--on-primary); }
+.btn-primary:disabled, .btn-primary[aria-disabled="true"] { background: #DCCFBF; color: #6F5F54; }
+.btn-secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover { color: var(--text); }
+.btn-block { display: flex; width: 100%; }
+.btn-desktop { height: 54px; }
+.btn-sm { height: 44px; padding: 0 18px; font-size: 14px; }
+
+.link-button {
+  background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 500;
+  text-decoration: underline; cursor: pointer; min-height: 44px;
+}
+.link-button:hover { color: var(--accent-dark); }
+
+/* ---- layout ---- */
+.phone {
+  min-height: 100dvh; max-width: 480px; margin: 0 auto; box-sizing: border-box; padding: 0 28px;
+  display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+}
+.quiet { padding: 48px 28px; font-size: 14px; color: var(--text-2); }
+
+/* ---- cards, badges, banners ---- */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; }
+.badge {
+  display: inline-block; font-size: 12px; font-weight: 500; border-radius: 999px; padding: 4px 10px;
+  background: var(--panel); color: var(--text-2);
+}
+.badge-warn { background: var(--warn-badge); color: var(--accent-dark); }
+.badge-ok { background: var(--success-fill); color: var(--veg-text); }
+.banner { border-radius: 14px; padding: 14px 16px; font-size: 14px; line-height: 1.5; }
+.banner-warn { background: var(--warn-fill); color: #2B201A; border: 1px solid #F1D5C8; }
+.banner-ok { background: var(--success-fill); color: #2B201A; border: 1px solid var(--success-border); }
+
+/* Needs-decision placeholders (left for the owner's decision; see the Phase 7 report). */
+.needs-decision {
+  border: 2px dashed #B5543A; border-radius: 12px; padding: 12px 14px; background: #FBEFEA; color: #2B201A;
+  font-size: 13px; line-height: 1.5;
+}
+.needs-decision strong { color: #8E3F2B; }
+
+/* ---- owner tables, status pills and small form classes (copied from the owner screens' style blocks) ---- */
+.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; border: 1px solid #EAE0D4; border-radius: 16px; background: #FFFFFF; }
+.t th, .t td { padding: 14px 16px; text-align: left; border-bottom: 1px solid #EAE0D4; font-size: 14px; }
+.t.t-12 th, .t.t-12 td { padding: 12px 16px; }
+.t.t-13 th, .t.t-13 td { padding: 13px 16px; vertical-align: top; }
+.t thead th { font-size: 12px; font-weight: 500; color: #6F5F54; background: #F8F2EA; }
+.t tbody tr:last-child td, .t tbody tr:last-child th { border-bottom: none; }
+.s { display: inline-block; font-size: 12px; font-weight: 500; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.r { padding: 12px 0; border-bottom: 1px solid #EAE0D4; }
+.p { height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12px; border: 1px solid #E2D6C8; background: transparent; color: #6F5F54; }
+.p[aria-pressed="true"] { border-color: #B5543A; background: #B5543A; color: #FFFFFF; font-weight: 500; }
+.lb { font-size: 13px; font-weight: 500; }
+.in { height: 48px; box-sizing: border-box; padding: 0 14px; border-radius: 12px; border: 1px solid #DCCFBF; background: #FFFFFF; font-family: Inter, sans-serif; font-size: 15px; color: #2B201A; width: 100%; }
+.f { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* ---- owner layout: sidebar and main (owner screens) ---- */
+.owner { min-height: 100dvh; display: flex; flex-wrap: wrap; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A; }
+.owner-nav { flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 28px 20px; border-right: 1px solid #EAE0D4; display: flex; flex-direction: column; gap: 4px; }
+.owner-nav a { padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px; }
+.owner-nav a[aria-current="page"] { background: #F3E6DA; color: #8E3F2B; font-weight: 500; }
+.owner-nav .signout { margin-top: auto; height: 40px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #6F5F54; font-size: 14px; text-align: left; }
+.owner-main { flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px 48px; }
+@media (max-width: 640px) {
+  .owner-main { padding: 24px 16px 40px; }
+  .owner-nav { border-right: none; border-bottom: 1px solid #EAE0D4; }
+}
+
+/* ---- diner code digits (diner/02, problems/02) ---- */
+.digit {
+  /* The design's inputs keep the browser's content-box sizing: 58px tall plus 1px padding and border each side. */
+  height: 58px; padding: 1px 2px; text-align: center; border-radius: 12px; border: 1px solid #DCCFBF; background: #FFFFFF;
+  font-family: var(--font-display); font-size: 28px; color: #2B201A; min-width: 0; box-sizing: content-box;
+}
+.digit:focus, .digit-wrong { border: 1.5px solid #B5543A; padding: 0.5px 1.5px; }
+.digit:focus-visible { outline: none; }

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waiter tables · TableTap design</title>
+<!-- TableTap UI design. Artboard size 390x844. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<div style="width: 390px; height: 844px; overflow: hidden; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A; box-sizing: border-box; padding: 0 20px">
+<div style="padding-top: 24px; display: flex; justify-content: space-between; align-items: baseline">
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 36px">Tables</h1>
+<span style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px"><span style="font-size: 12px; color: #6F5F54">Café Aroma · Waiter</span><button style="border: none; background: transparent; padding: 0; color: #B5543A; font-size: 12px; text-decoration: underline">Sign out</button></span>
+</div>
+<section aria-label="Waiter calls" style="margin-top: 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: #2B201A; color: #FBF7F1">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E9A98F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>
+<div style="flex: 1"><p style="margin: 0; font-size: 15px; font-weight: 500">Table 4 is calling</p><p style="margin: 2px 0 0; font-size: 12px; color: #D9C9B8">30 seconds ago</p></div>
+<button style="height: 40px; padding: 0 16px; border-radius: 999px; border: none; background: #E9A98F; color: #2B201A; font-size: 13px; font-weight: 500">On my way</button>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: #FFFFFF; border: 1px solid #EAE0D4">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#B5543A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"></path><path d="M9 8h6M9 12h6"></path></svg>
+<div style="flex: 1"><p style="margin: 0; font-size: 15px; font-weight: 500">Table 7 asked for the bill</p><p style="margin: 2px 0 0; font-size: 12px; color: #6F5F54">2 minutes ago</p></div>
+<a href="06-table-detail-and-payment.html" style="height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid #2B201A; color: #2B201A; font-size: 13px; font-weight: 500; display: flex; align-items: center; text-decoration: none">Open</a>
+</div>
+</section>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 20px">
+<a href="06-table-detail-and-payment.html" style="padding: 14px; border-radius: 16px; background: #FFFFFF; border: 1px solid #EAE0D4; color: #2B201A; text-decoration: none; display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">Table 2</span><span style="font-size: 12px; color: #6F5F54">Preparing · ₹1,010</span></a>
+<a href="06-table-detail-and-payment.html" style="padding: 14px; border-radius: 16px; background: #F6E3DA; border: 1px solid #E9C3B2; color: #2B201A; text-decoration: none; display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">Table 4</span><span style="font-size: 12px; color: #8E3F2B">Calling · ₹740</span></a>
+<a href="06-table-detail-and-payment.html" style="padding: 14px; border-radius: 16px; background: #E3EEDC; border: 1px solid #C2D8B6; color: #2B201A; text-decoration: none; display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">Table 6</span><span style="font-size: 12px; color: #2F5E2B">Ready to serve · ₹540</span></a>
+<a href="06-table-detail-and-payment.html" style="padding: 14px; border-radius: 16px; background: #FFFFFF; border: 1px solid #EAE0D4; color: #2B201A; text-decoration: none; display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">Table 7</span><span style="font-size: 12px; color: #6F5F54">Bill asked · ₹1,120</span></a>
+<a href="06-table-detail-and-payment.html" style="padding: 14px; border-radius: 16px; background: #FFFFFF; border: 1px solid #EAE0D4; color: #2B201A; text-decoration: none; display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">Table 9</span><span style="font-size: 12px; color: #6F5F54">New order · ₹120</span></a>
+<div style="padding: 14px; border-radius: 16px; border: 1px dashed #DCCFBF; color: #7A6A5E; display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">Table 1</span><span style="font-size: 12px">Free</span></div>
+</div>
+</div>
+</body>
+</html>

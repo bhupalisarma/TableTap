@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import menu from CSV · TableTap design</title>
+<!-- TableTap UI design. Artboard size 1440x900. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#B5543A}a:hover{color:#8E3F2B}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #EAE0D4;border-radius:16px;background:#FFFFFF}
+.t th,.t td{padding:12px 16px;text-align:left;border-bottom:1px solid #EAE0D4;font-size:14px}
+.t thead th{font-size:12px;font-weight:500;color:#6F5F54;background:#F8F2EA}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-wrap: wrap; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A">
+<nav aria-label="Owner" style="flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 28px 20px; border-right: 1px solid #EAE0D4; display: flex; flex-direction: column; gap: 4px">
+<span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">TableTap</span>
+<span style="font-size: 12px; color: #6F5F54; margin: 2px 0 24px">Café Aroma · Owner</span>
+<a href="01-orders.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Orders</a>
+<a href="02-menu.html" aria-current="page" style="padding: 10px 12px; border-radius: 10px; background: #F3E6DA; color: #8E3F2B; text-decoration: none; font-size: 14px; font-weight: 500">Menu</a>
+<a href="06-tables-and-qr-codes.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Tables and QR codes</a>
+<a href="07-staff.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Staff</a>
+<button type="button" style="margin-top: auto; height: 40px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #6F5F54; font-size: 14px; text-align: left">Sign out</button>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px 48px">
+<div style="max-width: 1100px; display: flex; flex-direction: column; gap: 22px">
+<a href="02-menu.html" style="font-size: 13px; text-decoration: none">← Back to menu</a>
+<div>
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 44px; line-height: 1">Import from CSV</h1>
+<p style="margin: 6px 0 0; font-size: 14px; color: #6F5F54">Check the rows below. Nothing is added until you confirm.</p>
+</div>
+<section aria-labelledby="fmt" style="padding: 18px; border-radius: 16px; background: #FFFFFF; border: 1px solid #EAE0D4; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between">
+<h2 id="fmt" style="margin: 0; font-size: 15px; font-weight: 500">File format</h2>
+<a href="#sample" style="font-size: 13px">Download sample CSV</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">section</code><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">name</code><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">description</code><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">price</code><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">veg</code><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">available</code><code style="font-family: Inter, sans-serif; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #F8F2EA; border: 1px solid #EAE0D4">stock <span style="color: #6F5F54">(optional)</span></code></div>
+<p style="margin: 0; font-size: 13px; line-height: 1.6; color: #6F5F54">First row is the column names. Price in rupees, like 240. Veg and available are yes or no. Up to 500 rows and 256 KB. Dishes already on your menu are matched by section and name and updated, not duplicated.</p>
+</section>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 16px; background: #F3EBE1">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6F5F54" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7z"></path><path d="M14 3v4h4"></path></svg>
+<span style="font-size: 14px; font-weight: 500">cafe-aroma-menu.csv</span>
+<span style="font-size: 13px; color: #6F5F54">5 rows · 3 ready · 2 need fixing</span>
+<a href="#choose" style="margin-left: auto; font-size: 13px">Choose another file</a>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 720px">
+<thead><tr>
+<th scope="col" style="width: 8%">Row</th>
+<th scope="col" style="width: 26%">Dish</th>
+<th scope="col" style="width: 18%">Section</th>
+<th scope="col" style="width: 12%">Price</th>
+<th scope="col" style="width: 10%">Type</th>
+<th scope="col" style="width: 26%">Status</th>
+</tr></thead>
+<tbody>
+<tr><td style="color: #6F5F54">2</td><th scope="row" style="font-weight: 500">Masala dosa</th><td>Mains</td><td>₹180</td><td>Veg</td><td style="color: #2F5E2B">Ready</td></tr>
+<tr><td style="color: #6F5F54">3</td><th scope="row" style="font-weight: 500">Filter coffee</th><td>Drinks</td><td>₹60</td><td>Veg</td><td style="color: #2F5E2B">Ready</td></tr>
+<tr style="background: #FBEFEA"><td style="color: #8E3F2B">4</td><th scope="row" style="font-weight: 500">Mutton biryani</th><td>Mains</td><td style="color: #8E3F2B">—</td><td>Non-veg</td><td style="color: #8E3F2B">Price is missing</td></tr>
+<tr><td style="color: #6F5F54">5</td><th scope="row" style="font-weight: 500">Gulab jamun</th><td>Desserts</td><td>₹90</td><td>Veg</td><td style="color: #2F5E2B">Ready</td></tr>
+<tr style="background: #FBEFEA"><td style="color: #8E3F2B">6</td><th scope="row" style="font-weight: 500">Fish fry</th><td>Starters</td><td>₹260</td><td style="color: #8E3F2B">nv</td><td style="color: #8E3F2B">Type must be veg or non-veg</td></tr>
+</tbody>
+</table>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<button style="height: 48px; padding: 0 22px; border-radius: 999px; border: none; background: #DCCFBF; color: #6F5F54; font-size: 14px; font-weight: 500" disabled>Import 5 dishes</button>
+<span style="font-size: 13px; color: #6F5F54">Fix rows 4 and 6 in your file, then choose it again.</span>
+</div>
+</div>
+</main>
+</div>
+</body>
+</html>

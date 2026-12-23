@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner orders · TableTap design</title>
+<!-- TableTap UI design. Artboard size 1440x900. Reference for the Phase 7 frontend: copy layout, spacing, colours and text. -->
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#B5543A}a:hover{color:#8E3F2B}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #EAE0D4;border-radius:16px;background:#FFFFFF}
+.t th,.t td{padding:13px 16px;text-align:left;border-bottom:1px solid #EAE0D4;font-size:14px;vertical-align:top}
+.t thead th{font-size:12px;font-weight:500;color:#6F5F54;background:#F8F2EA}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+.s{display:inline-block;font-size:12px;font-weight:500;border-radius:999px;padding:3px 10px;white-space:nowrap}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-wrap: wrap; background: #FBF7F1; font-family: Inter, sans-serif; color: #2B201A">
+<nav aria-label="Owner" style="flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 28px 20px; border-right: 1px solid #EAE0D4; display: flex; flex-direction: column; gap: 4px">
+<span style="font-family: 'Cormorant Garamond', serif; font-size: 24px; font-weight: 600">TableTap</span>
+<span style="font-size: 12px; color: #6F5F54; margin: 2px 0 24px">Café Aroma · Owner</span>
+<a href="01-orders.html" aria-current="page" style="padding: 10px 12px; border-radius: 10px; background: #F3E6DA; color: #8E3F2B; text-decoration: none; font-size: 14px; font-weight: 500">Orders</a>
+<a href="02-menu.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Menu</a>
+<a href="06-tables-and-qr-codes.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Tables and QR codes</a>
+<a href="07-staff.html" style="padding: 10px 12px; border-radius: 10px; color: #2B201A; text-decoration: none; font-size: 14px">Staff</a>
+<button type="button" style="margin-top: auto; height: 40px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #6F5F54; font-size: 14px; text-align: left">Sign out</button>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px 48px">
+<div style="max-width: 1100px; display: flex; flex-direction: column; gap: 22px">
+<div>
+<h1 style="margin: 0; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 44px; line-height: 1">Orders</h1>
+<p style="margin: 6px 0 0; font-size: 14px; color: #6F5F54">Every order across your tables today, newest first.</p>
+</div>
+<div role="group" aria-label="Filter by status" style="display: flex; flex-wrap: wrap; gap: 8px">
+<button aria-pressed="true" style="height: 36px; padding: 0 16px; border-radius: 999px; border: none; background: #B5543A; color: #FFFFFF; font-size: 13px; font-weight: 500">All · 9</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Placed · 2</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Accepted · 1</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Preparing · 1</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Ready · 2</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Served · 2</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Rejected · 1</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #E2D6C8; background: transparent; color: #2B201A; font-size: 13px">Cancelled · 0</button>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 760px">
+<thead><tr>
+<th scope="col" style="width: 10%">Order</th>
+<th scope="col" style="width: 10%">Table</th>
+<th scope="col" style="width: 42%">Items</th>
+<th scope="col" style="width: 14%">Status</th>
+<th scope="col" style="width: 12%">Placed</th>
+<th scope="col" style="width: 12%; text-align: right">Total</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 500">14</th><td>Table 9</td><td>2 × Masala chai</td><td><span class="s" style="background: #F6E3DA; color: #8E3F2B">Placed</span></td><td style="color: #6F5F54">1:42 pm</td><td style="text-align: right">₹120</td></tr>
+<tr><th scope="row" style="font-weight: 500">13</th><td>Table 7</td><td>3 × Masala chai</td><td><span class="s" style="background: #E3EEDC; color: #2F5E2B">Ready</span></td><td style="color: #6F5F54">1:40 pm</td><td style="text-align: right">₹180</td></tr>
+<tr><th scope="row" style="font-weight: 500">12</th><td>Table 4</td><td>1 × Paneer tikka, 2 × Garlic naan</td><td><span class="s" style="background: #F6E3DA; color: #8E3F2B">Placed</span></td><td style="color: #6F5F54">1:39 pm</td><td style="text-align: right">₹340</td></tr>
+<tr><th scope="row" style="font-weight: 500">11</th><td>Table 2</td><td>2 × Hara bhara kebab</td><td><span class="s" style="border: 1px solid #E2D6C8; background: #FFFFFF; color: #2B201A">Accepted</span></td><td style="color: #6F5F54">1:36 pm</td><td style="text-align: right">₹420</td></tr>
+<tr><th scope="row" style="font-weight: 500">10</th><td>Table 2</td><td>1 × Butter chicken, 3 × Garlic naan, 1 × Dal makhani</td><td><span class="s" style="background: #F3EBE1; color: #2B201A">Preparing</span></td><td style="color: #6F5F54">1:33 pm</td><td style="text-align: right">₹590</td></tr>
+<tr><th scope="row" style="font-weight: 500">9</th><td>Table 6</td><td>2 × Paneer tikka, 1 × Masala chai</td><td><span class="s" style="background: #E3EEDC; color: #2F5E2B">Ready</span></td><td style="color: #6F5F54">1:20 pm</td><td style="text-align: right">₹540</td></tr>
+<tr><th scope="row" style="font-weight: 500">8</th><td>Table 7</td><td>2 × Butter chicken, 4 × Garlic naan, 1 × Dal makhani</td><td><span class="s" style="border: 1px solid #E2D6C8; color: #6F5F54">Served</span></td><td style="color: #6F5F54">12:51 pm</td><td style="text-align: right">₹940</td></tr>
+<tr><th scope="row" style="font-weight: 500">7</th><td>Table 4</td><td>1 × Chicken 65, 2 × Masala chai</td><td><span class="s" style="border: 1px solid #E2D6C8; color: #6F5F54">Served</span></td><td style="color: #6F5F54">12:40 pm</td><td style="text-align: right">₹400</td></tr>
+<tr><th scope="row" style="font-weight: 400; color: #7A6A5E">6</th><td style="color: #7A6A5E">Table 3</td><td style="color: #7A6A5E">1 × Dahi puri</td><td><span class="s" style="background: #EFE7DD; color: #6F5F54">Rejected</span></td><td style="color: #7A6A5E">12:32 pm</td><td style="text-align: right; color: #7A6A5E">₹160</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</main>
+</div>
+</body>
+</html>
