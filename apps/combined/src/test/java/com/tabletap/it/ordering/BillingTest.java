@@ -68,7 +68,7 @@ class BillingTest extends ApiTestBase {
         api.post("/api/v1/diner/bill/request", Map.of(), ravi);
         assertThat(eventsFor(billRequested, requested.text("billId"))).isEqualTo(1);
 
-        TestApi.Response equal = api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 3), ravi);
+        TestApi.Response equal = api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 3, "version", 0), ravi);
         assertThat(equal.status()).isEqualTo(200);
         assertThat(amounts(equal.body())).containsExactly(15_334L, 15_333L, 15_333L);
 
@@ -76,8 +76,9 @@ class BillingTest extends ApiTestBase {
         long biryaniLine = lineId(equal.body(), "Biryani");
         UUID ashaId = me(asha);
         UUID raviId = me(ravi);
-        TestApi.Response byItems = api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "sharedBy",
-                List.of(Map.of("orderItemId", biryaniLine, "dinerIds", List.of(raviId, ashaId)))), asha);
+        assertThat(equal.body().get("splitVersion").asInt()).isEqualTo(1);
+        TestApi.Response byItems = api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "version", 1,
+                "sharedBy", List.of(Map.of("orderItemId", biryaniLine, "dinerIds", List.of(raviId, ashaId)))), asha);
         assertThat(byItems.status()).isEqualTo(200);
         // asha: half the biryani + lassi = 15000 + 8000; ravi: half the biryani + 2 naan = 15000 + 8000
         assertThat(amounts(byItems.body())).containsExactly(23_000L, 23_000L);
@@ -98,7 +99,7 @@ class BillingTest extends ApiTestBase {
                 .isEqualTo("CLOSED");
         assertThat(api.get("/api/v1/diner/bill", ravi).text("status")).isEqualTo("PAID");
         assertThat(placeOrder(asha, newKey(), List.of(line(naan, 1))).error()).isEqualTo("TABLE_SESSION_CLOSED");
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "NONE"), asha).error())
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "NONE", "version", 2), asha).error())
                 .isEqualTo("TABLE_SESSION_CLOSED");
         // the recorded shares do not change afterwards
         assertThat(jdbc.queryForList("select amount_paise from ordering.bill_shares where bill_id = ?::uuid order by position",
@@ -107,6 +108,108 @@ class BillingTest extends ApiTestBase {
         String next = seatDiner(table);
         assertThat(sessionOf(next)).isNotEqualTo(sessionOf(asha));
         assertThat(api.get("/api/v1/diner/bill", next).body().get("totalPaise").asLong()).isZero();
+    }
+
+    @Test
+    void aSplitBasedOnAnOldVersionIsRefusedWithTheCurrentSplit() {
+        String asha = seatDiner(table);
+        placeOrder(asha, newKey(), List.of(line(biryani, 1)));
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 2, "version", 0), asha).status())
+                .isEqualTo(200);
+
+        TestApi.Response stale = api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 5, "version", 0),
+                asha);
+
+        assertThat(stale.status()).isEqualTo(409);
+        assertThat(stale.error()).isEqualTo("SPLIT_CHANGED");
+        JsonNode current = stale.body().get("details");
+        assertThat(current.get("mode").asString()).isEqualTo("EQUAL");
+        assertThat(current.get("ways").asInt()).isEqualTo(2);
+        assertThat(current.get("version").asInt()).isEqualTo(1);
+        assertThat(current.get("shares")).hasSize(2);
+        assertThat(api.get("/api/v1/diner/bill", asha).body().get("splitWays").asInt()).as("unchanged").isEqualTo(2);
+    }
+
+    @Test
+    void twoSimultaneousSplitEditsCannotBothWin() throws Exception {
+        String asha = seatDiner(table);
+        String ravi = seatDiner(table);
+        placeOrder(asha, newKey(), List.of(line(biryani, 1)));
+        java.util.concurrent.atomic.AtomicInteger turn = new java.util.concurrent.atomic.AtomicInteger();
+
+        List<TestApi.Response> results = Concurrently.run(2, () -> turn.getAndIncrement() == 0
+                ? api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 2, "version", 0), asha)
+                : api.put("/api/v1/table-sessions/" + sessionOf(ravi) + "/bill/split",
+                        Map.of("mode", "EQUAL", "ways", 3, "version", 0), waiter.accessToken()));
+
+        assertThat(results).extracting(TestApi.Response::status).containsExactlyInAnyOrder(200, 409);
+        TestApi.Response winner = results.stream().filter(r -> r.status() == 200).findFirst().orElseThrow();
+        TestApi.Response loser = results.stream().filter(r -> r.status() == 409).findFirst().orElseThrow();
+        assertThat(loser.error()).isEqualTo("SPLIT_CHANGED");
+        assertThat(loser.body().get("details").get("ways").asInt())
+                .as("the loser sees the winner's split").isEqualTo(winner.body().get("splitWays").asInt());
+        JsonNode bill = api.get("/api/v1/diner/bill", ravi).body();
+        assertThat(bill.get("splitVersion").asInt()).isEqualTo(1);
+        assertThat(bill.get("splitWays").asInt()).isEqualTo(winner.body().get("splitWays").asInt());
+    }
+
+    @Test
+    void readyOrdersCanBeServedAsPartOfThePayment() {
+        String diner = seatDiner(table);
+        String servedAlready = placeOrder(diner, newKey(), List.of(line(biryani, 1))).text("id");
+        String ready = placeOrder(diner, newKey(), List.of(line(lassi, 1))).text("id");
+        serve(servedAlready);
+        for (String step : List.of("ACCEPTED", "PREPARING", "READY")) {
+            moveOrder(kitchen, ready, step);
+        }
+        String session = sessionOf(diner);
+
+        TestApi.Response withoutOption = api.post("/api/v1/table-sessions/" + session + "/bill/paid", Map.of(),
+                waiter.accessToken());
+        assertThat(withoutOption.error()).isEqualTo("ORDERS_IN_PROGRESS");
+        assertThat(withoutOption.body().get("message").asString()).contains("serveReadyOrders");
+
+        TestApi.Response paid = api.post("/api/v1/table-sessions/" + session + "/bill/paid",
+                Map.of("serveReadyOrders", true), waiter.accessToken());
+
+        assertThat(paid.status()).isEqualTo(200);
+        assertThat(paid.body().get("totalPaise").asLong()).isEqualTo(38_000);
+        JsonNode order = api.get("/api/v1/orders/" + ready, owner.accessToken()).body();
+        assertThat(order.get("status").asString()).isEqualTo("SERVED");
+        JsonNode last = order.get("history").get(order.get("history").size() - 1);
+        assertThat(last.get("to").asString()).isEqualTo("SERVED");
+        assertThat(last.get("actorRole").asString()).isEqualTo("WAITER");
+        assertThat(api.get("/api/v1/diner/session", diner).body().get("session").get("status").asString())
+                .isEqualTo("CLOSED");
+    }
+
+    @Test
+    void ordersStillWithTheKitchenBlockPaymentEvenWhenServingReadyOnes() {
+        String diner = seatDiner(table);
+        String ready = placeOrder(diner, newKey(), List.of(line(lassi, 1))).text("id");
+        for (String step : List.of("ACCEPTED", "PREPARING", "READY")) {
+            moveOrder(kitchen, ready, step);
+        }
+        String session = sessionOf(diner);
+        for (String blocking : List.of("PLACED", "ACCEPTED", "PREPARING")) {
+            String other = placeOrder(diner, newKey(), List.of(line(naan, 1))).text("id");
+            if (!blocking.equals("PLACED")) {
+                moveOrder(kitchen, other, "ACCEPTED");
+            }
+            if (blocking.equals("PREPARING")) {
+                moveOrder(kitchen, other, "PREPARING");
+            }
+
+            TestApi.Response refused = api.post("/api/v1/table-sessions/" + session + "/bill/paid",
+                    Map.of("serveReadyOrders", true), waiter.accessToken());
+
+            assertThat(refused.error()).as(blocking).isEqualTo("ORDERS_IN_PROGRESS");
+            assertThat(api.get("/api/v1/orders/" + ready, owner.accessToken()).text("status"))
+                    .as("nothing was served by the refused payment").isEqualTo("READY");
+            if (!blocking.equals("PREPARING")) { // clear it for the next round (PREPARING is last and can't be undone)
+                assertThat(moveOrder(waiter, other, "CANCELLED").status()).isEqualTo(200);
+            }
+        }
     }
 
     @Test
@@ -171,18 +274,20 @@ class BillingTest extends ApiTestBase {
         long strangersLine = lineId(api.get("/api/v1/diner/bill", stranger).body(), "Lassi");
         long myLine = lineId(api.get("/api/v1/diner/bill", diner).body(), "Naan");
 
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL"), diner).error()).isEqualTo("INVALID_SPLIT");
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 1), diner).status()).isEqualTo(400);
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 51), diner).status()).isEqualTo(400);
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "HALVES"), diner).status()).isEqualTo(400);
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "sharedBy",
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "version", 0), diner).error()).isEqualTo("INVALID_SPLIT");
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 1, "version", 0), diner).status()).isEqualTo(400);
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 51, "version", 0), diner).status()).isEqualTo(400);
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "HALVES", "version", 0), diner).status()).isEqualTo(400);
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "version", 0, "sharedBy",
                 List.of(Map.of("orderItemId", strangersLine, "dinerIds", List.of(me(diner))))), diner).error())
                 .as("another table's item").isEqualTo("INVALID_SPLIT");
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "sharedBy",
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "version", 0, "sharedBy",
                 List.of(Map.of("orderItemId", myLine, "dinerIds", List.of(me(stranger))))), diner).error())
                 .as("another table's diner").isEqualTo("INVALID_SPLIT");
-        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "sharedBy",
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "BY_ITEMS", "version", 0, "sharedBy",
                 List.of(Map.of("orderItemId", myLine, "dinerIds", List.of()))), diner).status()).isEqualTo(400);
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "NONE"), diner).status())
+                .as("the version is required").isEqualTo(400);
     }
 
     @Test
@@ -193,7 +298,7 @@ class BillingTest extends ApiTestBase {
         String session = sessionOf(diner);
 
         TestApi.Response split = api.put("/api/v1/table-sessions/" + session + "/bill/split",
-                Map.of("mode", "EQUAL", "ways", 4), waiter.accessToken());
+                Map.of("mode", "EQUAL", "ways", 4, "version", 0), waiter.accessToken());
         assertThat(amounts(split.body())).containsExactly(7_500L, 7_500L, 7_500L, 7_500L);
         assertThat(api.get("/api/v1/diner/bill", diner).body().get("splitMode").asString()).isEqualTo("EQUAL");
 
@@ -229,7 +334,7 @@ class BillingTest extends ApiTestBase {
 
         assertThat(api.get("/api/v1/table-sessions/" + session + "/bill", otherWaiter.accessToken()).status())
                 .isEqualTo(404);
-        assertThat(api.put("/api/v1/table-sessions/" + session + "/bill/split", Map.of("mode", "EQUAL", "ways", 2),
+        assertThat(api.put("/api/v1/table-sessions/" + session + "/bill/split", Map.of("mode", "EQUAL", "ways", 2, "version", 0),
                 otherWaiter.accessToken()).status()).isEqualTo(404);
         assertThat(api.post("/api/v1/table-sessions/" + session + "/bill/paid", Map.of(), otherOwner.accessToken())
                 .status()).isEqualTo(404);
@@ -305,11 +410,10 @@ class BillingTest extends ApiTestBase {
         java.util.function.Supplier<Long> count = () -> recorder.received().stream()
                 .filter(e -> e.payload().toString().contains(billId)).count();
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).until(() -> count.get() > 0);
-        try {
-            Thread.sleep(300);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        return count.get();
+        long seen = count.get();
+        // a duplicate would arrive through the same relay: the count must hold steady for a while
+        org.awaitility.Awaitility.await().during(java.time.Duration.ofMillis(300)).atMost(java.time.Duration.ofSeconds(3))
+                .until(() -> count.get() == seen);
+        return seen;
     }
 }

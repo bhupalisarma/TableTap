@@ -18,6 +18,12 @@ public class TestDoubles {
 
     @Bean
     @Primary
+    MutableClock mutableClock() {
+        return new MutableClock();
+    }
+
+    @Bean
+    @Primary
     RecordingEmailSender recordingEmailSender() {
         return new RecordingEmailSender();
     }

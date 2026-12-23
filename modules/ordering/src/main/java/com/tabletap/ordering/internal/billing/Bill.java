@@ -45,6 +45,9 @@ public class Bill {
     @Column(name = "split_ways")
     private Integer splitWays;
 
+    @Column(name = "split_version", nullable = false)
+    private int splitVersion;
+
     @Column(name = "requested_at")
     private Instant requestedAt;
 
@@ -98,6 +101,11 @@ public class Bill {
         return splitWays;
     }
 
+    /** Increases with every split change; clients send the version they saw (optimistic concurrency). */
+    public int splitVersion() {
+        return splitVersion;
+    }
+
     public Instant requestedAt() {
         return requestedAt;
     }
@@ -127,6 +135,7 @@ public class Bill {
     void split(BillSplit.Mode mode, Integer ways) {
         this.splitMode = mode;
         this.splitWays = mode == BillSplit.Mode.EQUAL ? ways : null;
+        this.splitVersion++;
     }
 
     void markPaid(long total, AuthenticatedUser by, Instant now) {

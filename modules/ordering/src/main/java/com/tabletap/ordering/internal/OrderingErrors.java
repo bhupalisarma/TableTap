@@ -43,6 +43,17 @@ public final class OrderingErrors {
                 count + " order(s) at this table are not served yet; serve, reject or cancel them before payment");
     }
 
+    public static ApiException ordersReady(long count) {
+        return new ApiException(HttpStatus.CONFLICT, "ORDERS_IN_PROGRESS", count + " order(s) at this table are "
+                + "ready but not marked served; serve them, or mark the bill paid with serveReadyOrders");
+    }
+
+    /** @param current the split as it is now, returned to the client as the error's details */
+    public static ApiException splitChanged(Object current) {
+        return new ApiException(HttpStatus.CONFLICT, "SPLIT_CHANGED",
+                "Someone else changed the split; review the current split and try again", current);
+    }
+
     public static ApiException invalidSplit(String message) {
         return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_SPLIT", message);
     }

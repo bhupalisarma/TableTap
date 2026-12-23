@@ -39,6 +39,12 @@ class GlobalExceptionHandlerTest {
             throw new ApiException(HttpStatus.CONFLICT, "INVALID_TRANSITION", "Order cannot move from SERVED to PLACED");
         }
 
+        @GetMapping("/api-exception-details")
+        void apiExceptionWithDetails() {
+            throw new ApiException(HttpStatus.CONFLICT, "SPLIT_CHANGED", "Changed meanwhile",
+                    java.util.Map.of("version", 3));
+        }
+
         @GetMapping("/unexpected")
         void unexpected() {
             throw new IllegalStateException("connection to db-internal-host:5432 refused");
@@ -79,7 +85,16 @@ class GlobalExceptionHandlerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("INVALID_TRANSITION"))
                 .andExpect(jsonPath("$.message").value("Order cannot move from SERVED to PLACED"))
-                .andExpect(jsonPath("$.traceId").value("trace-123"));
+                .andExpect(jsonPath("$.traceId").value("trace-123"))
+                .andExpect(jsonPath("$.details").doesNotExist());
+    }
+
+    @Test
+    void detailsAreAddedOnlyWhenGiven() throws Exception {
+        mvc.perform(get("/api-exception-details"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("SPLIT_CHANGED"))
+                .andExpect(jsonPath("$.details.version").value(3));
     }
 
     @Test

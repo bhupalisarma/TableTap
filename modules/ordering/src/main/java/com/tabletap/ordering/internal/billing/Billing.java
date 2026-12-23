@@ -21,10 +21,12 @@ import org.springframework.transaction.annotation.Transactional;
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.ordering.BillPaid;
 import com.tabletap.common.events.ordering.BillRequested;
+import com.tabletap.common.events.ordering.OrderStatus;
 import com.tabletap.common.persistence.outbox.ModuleOutbox;
 import com.tabletap.common.security.AuthenticatedUser;
 import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.ordering.internal.OrderingErrors;
+import com.tabletap.ordering.internal.order.OrderService;
 import com.tabletap.ordering.internal.session.TableSession;
 import com.tabletap.ordering.internal.session.TableSessions;
 
@@ -54,15 +56,38 @@ public class Billing {
      * @param ordersInProgress orders not yet served (they are on the bill, but payment waits for them)
      */
     public record Statement(TableSession session, Bill bill, List<Diner> diners, List<Line> lines, long totalPaise,
-            long ordersInProgress, List<BillSplit.Share> shares) {
+            long ordersInProgress, List<BillSplit.Share> shares, Map<Long, List<UUID>> assignments) {
 
         public BillSplit.Mode splitMode() {
             return bill == null ? BillSplit.Mode.NONE : bill.splitMode();
         }
+
+        /** 0 until the split is first changed. */
+        public int splitVersion() {
+            return bill == null ? 0 : bill.splitVersion();
+        }
+
+        public CurrentSplit currentSplit() {
+            return new CurrentSplit(splitMode(), bill == null ? null : bill.splitWays(),
+                    assignments.entrySet().stream().map(e -> new ItemSharers(e.getKey(), e.getValue())).toList(),
+                    splitVersion(), shares);
+        }
     }
 
-    /** What a split change asks for. */
-    public record SplitRequest(BillSplit.Mode mode, Integer ways, Map<Long, List<UUID>> sharedBy) {
+    /**
+     * What a split change asks for.
+     *
+     * @param basedOnVersion the split version the client last saw; the change is refused if it has moved on
+     */
+    public record SplitRequest(BillSplit.Mode mode, Integer ways, Map<Long, List<UUID>> sharedBy, int basedOnVersion) {
+    }
+
+    public record ItemSharers(long orderItemId, List<UUID> dinerIds) {
+    }
+
+    /** The split as it is now: returned with a conflict, so the client can show it and decide again. */
+    public record CurrentSplit(BillSplit.Mode mode, Integer ways, List<ItemSharers> sharedBy, int version,
+            List<BillSplit.Share> shares) {
     }
 
     /** @param replayed true when the bill had already been paid (a repeated click) */
@@ -70,14 +95,16 @@ public class Billing {
     }
 
     private final TableSessions sessions;
+    private final OrderService orders;
     private final BillRepository bills;
     private final JdbcTemplate jdbc;
     private final ModuleOutbox outbox;
     private final Clock clock;
 
-    Billing(TableSessions sessions, BillRepository bills, JdbcTemplate jdbc,
+    Billing(TableSessions sessions, OrderService orders, BillRepository bills, JdbcTemplate jdbc,
             @Qualifier("orderingOutbox") ModuleOutbox orderingOutbox, Clock clock) {
         this.sessions = sessions;
+        this.orders = orders;
         this.bills = bills;
         this.jdbc = jdbc;
         this.outbox = orderingOutbox;
@@ -124,6 +151,10 @@ public class Billing {
     public Statement split(AuthenticatedUser user, UUID sessionId, SplitRequest request) {
         TableSession session = lockOpen(user.restaurantId(), sessionId);
         Statement current = statement(session);
+        if (request.basedOnVersion() != current.splitVersion()) {
+            // Checked under the session lock, so two changes based on the same version cannot both pass.
+            throw OrderingErrors.splitChanged(current.currentSplit());
+        }
         validate(request, current);
         Bill bill = ensureBill(session);
         bill.split(request.mode(), request.ways());
@@ -141,11 +172,14 @@ public class Billing {
     }
 
     /**
-     * Staff record that the table paid at the counter. Every order must be served (or rejected/cancelled)
-     * first. Closes the session. Repeating it returns the paid bill.
+     * Staff record that the table paid at the counter. Closes the session. Repeating it returns the paid bill.
+     * <p>
+     * Orders still with the kitchen (PLACED, ACCEPTED, PREPARING) always block payment. READY orders block it
+     * too, unless {@code serveReadyOrders}: then they are marked SERVED by this staff member in the same
+     * transaction (the food is on its way to the table as they pay).
      */
     @Transactional
-    public Payment markPaid(AuthenticatedUser staff, UUID sessionId) {
+    public Payment markPaid(AuthenticatedUser staff, UUID sessionId, boolean serveReadyOrders) {
         TableSession session = sessions.lockForBilling(staff.restaurantId(), sessionId);
         var existing = bills.findBySessionIdAndRestaurantId(sessionId, staff.restaurantId().value());
         if (existing.isPresent() && existing.get().isPaid()) {
@@ -154,13 +188,24 @@ public class Billing {
         if (!session.isOpen()) {
             throw OrderingErrors.sessionClosed();
         }
-        Statement current = statement(session);
-        if (current.lines().isEmpty()) {
+        if (statement(session).lines().isEmpty()) {
             throw OrderingErrors.nothingToBill();
         }
-        if (current.ordersInProgress() > 0) {
-            throw OrderingErrors.ordersInProgress(current.ordersInProgress());
+        long notReady = countOrders(session, "'PLACED', 'ACCEPTED', 'PREPARING'");
+        if (notReady > 0) {
+            throw OrderingErrors.ordersInProgress(notReady); // still with the kitchen: never served on payment
         }
+        List<UUID> ready = jdbc.queryForList("""
+                select id from ordering.orders where session_id = ? and restaurant_id = ? and status = 'READY'
+                order by created_at, id""", UUID.class, session.id(), session.restaurantId().value());
+        if (!ready.isEmpty() && !serveReadyOrders) {
+            throw OrderingErrors.ordersReady(ready.size());
+        }
+        for (UUID orderId : ready) {
+            // Same transaction: recorded with the waiter as actor, and undone if the payment fails.
+            orders.transition(staff, orderId, OrderStatus.SERVED, "Served when the bill was paid");
+        }
+        Statement current = statement(session);
         Bill bill = ensureBill(session);
         Instant now = clock.instant();
         bill.markPaid(current.totalPaise(), staff, now);
@@ -174,6 +219,12 @@ public class Billing {
                 session.tableLabel(), current.totalPaise(), staff.subjectId()), clock));
         bills.flush();
         return new Payment(statement(session), false);
+    }
+
+    private long countOrders(TableSession session, String statuses) {
+        Long count = jdbc.queryForObject("select count(*) from ordering.orders where session_id = ? and restaurant_id = ? "
+                + "and status in (" + statuses + ")", Long.class, session.id(), session.restaurantId().value());
+        return count == null ? 0 : count;
     }
 
     private TableSession lockOpen(RestaurantId restaurantId, UUID sessionId) {
@@ -275,6 +326,6 @@ public class Billing {
                     sharedBy);
         }
         return new Statement(session, bill, List.copyOf(diners), lines, total, inProgress == null ? 0 : inProgress,
-                shares);
+                shares, sharedBy);
     }
 }

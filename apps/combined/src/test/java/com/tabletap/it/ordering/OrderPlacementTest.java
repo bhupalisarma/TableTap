@@ -35,6 +35,12 @@ class OrderPlacementTest extends ApiTestBase {
     @Autowired
     AbandonedPlacementSweeper sweeper;
 
+    @Autowired
+    com.tabletap.it.support.MutableClock clock;
+
+    @Autowired
+    List<org.springframework.scheduling.config.ScheduledTaskHolder> scheduledTasks;
+
     private Staff owner;
     private Table table;
     private UUID category;
@@ -247,6 +253,54 @@ class OrderPlacementTest extends ApiTestBase {
         assertThat(stock(biryani)).isEqualTo(7);
         assertThat(placeOrder(diner, "key-abandoned", List.of(line(biryani, 3))).error()).isEqualTo("ORDER_NOT_PLACED");
         assertThat(sweeper.sweepOnce()).as("nothing left to sweep for this key").isZero();
+    }
+
+    @Test
+    void aStuckPlacementIsReleasedAfterFiveMinutesAndNotBefore() {
+        String diner = seatDiner(table);
+        String referenceKey = newKey();
+        placeOrder(diner, referenceKey, List.of(line(biryani, 1)));
+        Map<String, Object> reference = jdbc.queryForMap(
+                "select session_diner_id, restaurant_id, request_hash from ordering.idempotency_keys where idempotency_key = ?",
+                referenceKey);
+        int before = stock(biryani);
+        // a placement that reserved stock and then died (no retry ever comes)
+        UUID orderId = UUID.randomUUID();
+        String stuckKey = newKey();
+        Timestamp now = Timestamp.from(clock.instant());
+        jdbc.update("""
+                insert into ordering.idempotency_keys (session_diner_id, idempotency_key, restaurant_id, request_hash,
+                    order_id, status, created_at, updated_at) values (?, ?, ?, ?, ?, 'PENDING', ?, ?)""",
+                reference.get("session_diner_id"), stuckKey, reference.get("restaurant_id"), reference.get("request_hash"),
+                orderId, now, now);
+        reservations.reserve(owner.restaurantId(), orderId, List.of(new ReservationLine(biryani, 2)));
+        assertThat(stock(biryani)).isEqualTo(before - 2);
+
+        try {
+            clock.advance(Duration.ofMinutes(4));
+            sweeper.sweepOnce();
+            assertThat(stock(biryani)).as("still held at 4 minutes").isEqualTo(before - 2);
+
+            clock.advance(Duration.ofMinutes(2));
+            sweeper.sweepOnce();
+            assertThat(stock(biryani)).as("released after 5 minutes").isEqualTo(before);
+            assertThat(jdbc.queryForObject("select status from ordering.idempotency_keys where idempotency_key = ?",
+                    String.class, stuckKey)).isEqualTo("ABANDONED");
+        } finally {
+            clock.reset();
+        }
+    }
+
+    @Test
+    void theSweeperRunsOnASchedule() {
+        List<String> tasks = scheduledTasks.stream().flatMap(h -> h.getScheduledTasks().stream())
+                .map(t -> t.getTask())
+                .filter(t -> t instanceof org.springframework.scheduling.config.FixedDelayTask)
+                .filter(t -> t.toString().contains("AbandonedPlacementSweeper.scheduled")
+                        || t.getRunnable().toString().contains("AbandonedPlacementSweeper.scheduled"))
+                .map(t -> ((org.springframework.scheduling.config.FixedDelayTask) t).getIntervalDuration().toString())
+                .toList();
+        assertThat(tasks).as("registered with the scheduler, every 60 s by default").containsExactly("PT1M");
     }
 
     private Integer stock(UUID itemId) {

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 
 import com.tabletap.common.events.ordering.WaiterCalled;
 import com.tabletap.it.support.ApiTestBase;
@@ -26,6 +27,9 @@ class WaiterCallTest extends ApiTestBase {
 
     @Autowired
     RecordingEventHandler<WaiterCalled> waiterCalledEvents;
+
+    @Autowired
+    SimpleBrokerMessageHandler broker;
 
     private final List<StompTestClient> clients = new java.util.ArrayList<>();
     private Staff owner;
@@ -45,13 +49,12 @@ class WaiterCallTest extends ApiTestBase {
     }
 
     @Test
-    void aCallAlertsWaitersLiveAndTheAcknowledgementReachesTheTable() throws InterruptedException {
+    void aCallAlertsWaitersLiveAndTheAcknowledgementReachesTheTable() {
         String diner = seatDiner(table);
         BlockingQueue<JsonNode> waiterFeed = connect(waiter.accessToken())
-                .subscribe("/topic/restaurants/" + owner.restaurantId() + "/waiters");
+                .subscribeAndAwait("/topic/restaurants/" + owner.restaurantId() + "/waiters", broker);
         BlockingQueue<JsonNode> tableFeed = connect(diner)
-                .subscribe("/topic/restaurants/" + owner.restaurantId() + "/tables/" + table.id());
-        Thread.sleep(300);
+                .subscribeAndAwait("/topic/restaurants/" + owner.restaurantId() + "/tables/" + table.id(), broker);
 
         TestApi.Response call = api.post("/api/v1/diner/waiter-calls", Map.of("note", "  more water  "), diner);
         assertThat(call.status()).isEqualTo(201);

@@ -1,6 +1,7 @@
 package com.tabletap.it.support;
 
 import java.lang.reflect.Type;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -12,6 +13,9 @@ import java.util.concurrent.TimeoutException;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageHeaders;
 import org.springframework.messaging.converter.MessageConverter;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaders;
@@ -20,6 +24,8 @@ import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
 import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
+
+import org.awaitility.Awaitility;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -79,6 +85,36 @@ public final class StompTestClient implements AutoCloseable {
         return received;
     }
 
+    /**
+     * Subscribes and waits until the server's broker has registered the subscription, so events sent
+     * afterwards are certain to reach it (no fixed sleep).
+     */
+    public BlockingQueue<JsonNode> subscribeAndAwait(String destination, SimpleBrokerMessageHandler broker) {
+        int before = subscriberCount(broker, destination);
+        BlockingQueue<JsonNode> queue = subscribe(destination);
+        Awaitility.await().atMost(Duration.ofSeconds(5))
+                .until(() -> subscriberCount(broker, destination) > before || refusal.isDone());
+        if (refusal.isDone()) {
+            throw new AssertionError("Subscription to " + destination + " refused: " + refusal.join());
+        }
+        return queue;
+    }
+
+    /** How many subscriptions the broker holds for a destination. */
+    public static int subscriberCount(SimpleBrokerMessageHandler broker, String destination) {
+        SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers.setDestination(destination);
+        Message<byte[]> probe = MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
+        return broker.getSubscriptionRegistry().findSubscriptions(probe).values().stream().mapToInt(List::size).sum();
+    }
+
+    /** Asserts, with Awaitility, that nothing matching arrives on the queue for the given time. */
+    public static void assertNothingArrives(BlockingQueue<JsonNode> queue, java.util.function.Predicate<JsonNode> match,
+            Duration during) {
+        Awaitility.await().during(during).atMost(during.plusSeconds(2))
+                .until(() -> queue.stream().noneMatch(match));
+    }
+
     /** The server's refusal, if one arrives within the wait. */
     public String awaitRefusal(long millis) {
         try {
@@ -114,20 +150,6 @@ public final class StompTestClient implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
-    }
-
-    /** Every message currently queued, waiting up to the given time for quiet. */
-    public static List<JsonNode> drain(BlockingQueue<JsonNode> queue, long quietMillis) {
-        List<JsonNode> all = new java.util.ArrayList<>();
-        try {
-            JsonNode message;
-            while ((message = queue.poll(quietMillis, TimeUnit.MILLISECONDS)) != null) {
-                all.add(message);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        return all;
     }
 
     @Override

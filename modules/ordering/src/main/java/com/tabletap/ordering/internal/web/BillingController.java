@@ -50,9 +50,11 @@ class BillingController {
      * @param ways     for EQUAL: how many equal shares (2–50)
      * @param sharedBy for BY_ITEMS: items shared by several diners (or paid by someone other than who
      *                 ordered them); items not listed are paid by whoever ordered them
+     * @param version  the {@code splitVersion} the client last saw; a stale version gets 409 SPLIT_CHANGED
+     *                 with the current split in {@code details}
      */
     record SplitBody(@NotNull BillSplit.Mode mode, @Min(2) @Max(50) Integer ways,
-            @Size(max = 200) List<@Valid @NotNull ItemSharers> sharedBy) {
+            @Size(max = 200) List<@Valid @NotNull ItemSharers> sharedBy, @NotNull @Min(0) Integer version) {
 
         Billing.SplitRequest toRequest() {
             Map<Long, List<UUID>> map = new LinkedHashMap<>();
@@ -60,7 +62,7 @@ class BillingController {
                 sharedBy.forEach(s -> map.merge(s.orderItemId(), s.dinerIds(),
                         (a, b) -> java.util.stream.Stream.concat(a.stream(), b.stream()).toList()));
             }
-            return new Billing.SplitRequest(mode, ways, sharedBy == null ? null : map);
+            return new Billing.SplitRequest(mode, ways, sharedBy == null ? null : map, version);
         }
     }
 
@@ -76,7 +78,7 @@ class BillingController {
 
     record BillView(UUID billId, UUID sessionId, UUID tableId, String tableLabel, Bill.Status status,
             boolean requested, Instant requestedAt, Instant paidAt, long totalPaise, long ordersInProgress,
-            BillSplit.Mode splitMode, Integer splitWays, List<DinerView> diners, List<LineView> lines,
+            BillSplit.Mode splitMode, Integer splitWays, int splitVersion, List<DinerView> diners, List<LineView> lines,
             List<ShareView> shares) {
 
         static BillView of(Billing.Statement s, UUID viewer) {
@@ -86,7 +88,7 @@ class BillingController {
                     bill == null ? Bill.Status.OPEN : bill.status(), bill != null && bill.requestedAt() != null,
                     bill == null ? null : bill.requestedAt(), bill == null ? null : bill.paidAt(),
                     bill != null && bill.isPaid() ? bill.totalPaise() : s.totalPaise(), s.ordersInProgress(),
-                    s.splitMode(), bill == null ? null : bill.splitWays(),
+                    s.splitMode(), bill == null ? null : bill.splitWays(), s.splitVersion(),
                     s.diners().stream().map(d -> new DinerView(d.id(), d.label(), d.id().equals(viewer))).toList(),
                     s.lines().stream().map(l -> new LineView(l.orderItemId(), l.orderId(), l.name(), l.quantity(),
                             l.unitPricePaise(), l.lineTotalPaise(), l.orderedBy(), l.sharedBy())).toList(),
@@ -166,13 +168,19 @@ class BillingController {
         return BillView.of(billing.split(currentUser.require(), sessionId, body.toRequest()), null);
     }
 
-    @Operation(summary = "Record that the table paid at the counter (no payment integration). Every order must be "
-            + "served, rejected or cancelled. Closes the table session. Repeating it returns the paid bill "
+    /** @param serveReadyOrders also mark the table's READY orders SERVED, in the same action */
+    record PaidBody(Boolean serveReadyOrders) {
+    }
+
+    @Operation(summary = "Record that the table paid at the counter (no payment integration). Orders still with the "
+            + "kitchen block it; READY orders block it unless serveReadyOrders is true, which marks them SERVED in "
+            + "the same action. Closes the table session. Repeating it returns the paid bill "
             + "(header Idempotent-Replayed: true)")
     @PostMapping("/api/v1/table-sessions/{sessionId}/bill/paid")
     @PreAuthorize("hasAnyRole('WAITER', 'OWNER')")
-    ResponseEntity<BillView> markPaid(@PathVariable UUID sessionId) {
-        Billing.Payment payment = billing.markPaid(currentUser.require(), sessionId);
+    ResponseEntity<BillView> markPaid(@PathVariable UUID sessionId, @RequestBody(required = false) PaidBody body) {
+        Billing.Payment payment = billing.markPaid(currentUser.require(), sessionId,
+                body != null && Boolean.TRUE.equals(body.serveReadyOrders()));
         return ResponseEntity.ok().header("Idempotent-Replayed", String.valueOf(payment.replayed()))
                 .body(BillView.of(payment.statement(), null));
     }

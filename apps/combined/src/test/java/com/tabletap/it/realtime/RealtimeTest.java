@@ -2,8 +2,10 @@ package com.tabletap.it.realtime;
 
 import static com.tabletap.it.support.StompTestClient.next;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -25,6 +28,7 @@ import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventHandler;
 import com.tabletap.common.events.ordering.OrderPlaced;
 import com.tabletap.it.support.ApiTestBase;
+import com.tabletap.it.support.MutableClock;
 import com.tabletap.it.support.StompTestClient;
 import com.tabletap.it.support.TestApi;
 
@@ -34,10 +38,15 @@ import tools.jackson.databind.JsonNode;
 class RealtimeTest extends ApiTestBase {
 
     private static final long WAIT = 5_000;
-    private static final long QUIET = 700;
 
     @Autowired
     JwtEncoder jwtEncoder;
+
+    @Autowired
+    SimpleBrokerMessageHandler broker;
+
+    @Autowired
+    MutableClock clock;
 
     @Autowired
     @Qualifier("pushOrderPlaced")
@@ -67,10 +76,9 @@ class RealtimeTest extends ApiTestBase {
     @Test
     void kitchenWaitersAndTheTableSeeOrdersLive() {
         String diner = seatDiner(table);
-        BlockingQueue<JsonNode> kitchenFeed = connect(kitchen.accessToken()).subscribe(kitchenTopic());
-        BlockingQueue<JsonNode> waiterFeed = connect(waiter.accessToken()).subscribe(waitersTopic());
-        BlockingQueue<JsonNode> tableFeed = connect(diner).subscribe(tableTopic(table.id()));
-        settle();
+        BlockingQueue<JsonNode> kitchenFeed = listen(kitchen.accessToken(), kitchenTopic());
+        BlockingQueue<JsonNode> waiterFeed = listen(waiter.accessToken(), waitersTopic());
+        BlockingQueue<JsonNode> tableFeed = listen(diner, tableTopic(table.id()));
 
         String orderId = placeOrder(diner, newKey(), List.of(line(dal, 2))).text("id");
 
@@ -100,9 +108,8 @@ class RealtimeTest extends ApiTestBase {
             moveOrder(kitchen, orderId, step);
         }
         moveOrder(waiter, orderId, "SERVED");
-        BlockingQueue<JsonNode> waiterFeed = connect(waiter.accessToken()).subscribe(waitersTopic());
-        BlockingQueue<JsonNode> tableFeed = connect(diner).subscribe(tableTopic(table.id()));
-        settle();
+        BlockingQueue<JsonNode> waiterFeed = listen(waiter.accessToken(), waitersTopic());
+        BlockingQueue<JsonNode> tableFeed = listen(diner, tableTopic(table.id()));
 
         api.post("/api/v1/diner/bill/request", Map.of(), diner);
         JsonNode requested = next(waiterFeed, "BILL_REQUESTED", WAIT);
@@ -121,19 +128,19 @@ class RealtimeTest extends ApiTestBase {
         Table other = createTable(owner, "T4");
         String dinerHere = seatDiner(table);
         String dinerThere = seatDiner(other);
-        BlockingQueue<JsonNode> thereFeed = connect(dinerThere).subscribe(tableTopic(other.id()));
-        settle();
+        BlockingQueue<JsonNode> thereFeed = listen(dinerThere, tableTopic(other.id()));
+        BlockingQueue<JsonNode> hereFeed = listen(dinerHere, tableTopic(table.id()));
 
         placeOrder(dinerHere, newKey(), List.of(line(dal, 1)));
 
-        assertThat(next(thereFeed, "ORDER_PLACED", QUIET)).isNull();
+        assertThat(next(hereFeed, "ORDER_PLACED", WAIT)).as("the event was pushed").isNotNull();
+        StompTestClient.assertNothingArrives(thereFeed, m -> true, Duration.ofMillis(500));
     }
 
     @Test
     void everyoneAtTheRestaurantHearsAvailabilityChanges() {
         String diner = seatDiner(table);
-        BlockingQueue<JsonNode> menuFeed = connect(diner).subscribe(menuTopic(owner));
-        settle();
+        BlockingQueue<JsonNode> menuFeed = listen(diner, menuTopic(owner));
 
         api.put("/api/v1/menu/items/" + dal + "/availability", Map.of("available", false), kitchen.accessToken());
 
@@ -144,16 +151,16 @@ class RealtimeTest extends ApiTestBase {
     }
 
     @Test
-    void aRedeliveredEventIsPushedOnce() throws InterruptedException {
-        BlockingQueue<JsonNode> feed = connect(kitchen.accessToken()).subscribe(kitchenTopic());
-        settle();
+    void aRedeliveredEventIsPushedOnce() {
+        BlockingQueue<JsonNode> feed = listen(kitchen.accessToken(), kitchenTopic());
         var event = EventEnvelope.of(owner.restaurantId(), new OrderPlaced(UUID.randomUUID(), UUID.randomUUID(),
                 table.id(), "T3", List.of(), 0), Clock.systemUTC());
 
         pushOrderPlaced.handle(event);
         pushOrderPlaced.handle(event);
 
-        assertThat(StompTestClient.drain(feed, 1_000)).hasSize(1);
+        await().atMost(Duration.ofSeconds(5)).until(() -> feed.size() >= 1);
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).until(() -> feed.size() == 1);
     }
 
     @Test
@@ -184,8 +191,8 @@ class RealtimeTest extends ApiTestBase {
                 {kitchen.accessToken(), kitchenTopic()}, {waiter.accessToken(), waitersTopic()},
                 {waiter.accessToken(), tableTopic(table.id())}, {owner.accessToken(), kitchenTopic()}}) {
             StompTestClient c = connect(ok[0]);
-            c.subscribe(ok[1]);
-            assertThat(c.awaitRefusal(QUIET)).as(ok[1]).isNull();
+            c.subscribeAndAwait(ok[1], broker); // fails if refused
+            assertThat(c.connected()).as(ok[1]).isTrue();
         }
     }
 
@@ -198,26 +205,28 @@ class RealtimeTest extends ApiTestBase {
     }
 
     @Test
-    void anExpiredConnectionStopsReceiving() throws InterruptedException {
-        Instant expiresAt = Instant.now().plusSeconds(3);
-        BlockingQueue<JsonNode> feed = connect(mint(kitchen, expiresAt)).subscribe(kitchenTopic());
+    void anExpiredConnectionStopsReceiving() {
+        BlockingQueue<JsonNode> expiring = listen(mint(kitchen, Instant.now().plusSeconds(60)), kitchenTopic());
+        BlockingQueue<JsonNode> control = listen(owner.accessToken(), kitchenTopic());
         String diner = seatDiner(table);
-        settle();
         String first = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
-        JsonNode delivered = next(feed, "ORDER_PLACED", WAIT);
+        JsonNode delivered = next(expiring, "ORDER_PLACED", WAIT);
         assertThat(delivered).as("delivered while valid").isNotNull();
         assertThat(delivered.get("data").get("orderId").asString()).isEqualTo(first);
+        assertThat(next(control, "ORDER_PLACED", WAIT)).isNotNull();
 
-        long untilExpired = java.time.Duration.between(Instant.now(), expiresAt).toMillis() + 1_000;
-        if (untilExpired > 0) {
-            Thread.sleep(untilExpired);
+        clock.advance(Duration.ofMinutes(2)); // past the token's expiry, without waiting
+        try {
+            String second = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
+
+            JsonNode toControl = next(control, "ORDER_PLACED", WAIT);
+            assertThat(toControl).as("the event was pushed").isNotNull();
+            assertThat(toControl.get("data").get("orderId").asString()).isEqualTo(second);
+            StompTestClient.assertNothingArrives(expiring,
+                    m -> second.equals(m.get("data").get("orderId").asString()), Duration.ofMillis(500));
+        } finally {
+            clock.reset();
         }
-        String second = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
-
-        List<JsonNode> afterExpiry = StompTestClient.drain(feed, 1_500);
-        assertThat(afterExpiry).as("dropped after expiry")
-                .noneMatch(m -> second.equals(m.get("data").get("orderId").asString()));
-        assertThat(afterExpiry).as("no duplicate pushes").isEmpty();
     }
 
     @Test
@@ -243,13 +252,9 @@ class RealtimeTest extends ApiTestBase {
         assertThat(c.awaitRefusal(WAIT)).as("subscription to %s", destination).isNotNull();
     }
 
-    /** Subscriptions are processed asynchronously; give them a moment before triggering events. */
-    private static void settle() {
-        try {
-            Thread.sleep(300);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+    /** Connects and subscribes, returning once the broker has registered the subscription. */
+    private BlockingQueue<JsonNode> listen(String token, String destination) {
+        return connect(token).subscribeAndAwait(destination, broker);
     }
 
     private String kitchenTopic() {

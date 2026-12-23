@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 3–5 were built unattended and await review (see `docs/PHASES.md`). Phase 2 (catalog) is complete: restaurants, tables with QR codes, the menu with availability and stock, and the cached diner menu. Phase 1 (identity) is done. Ordering, realtime updates and billing come in later phases.
+**Status:** Phases 0–5 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode. Microservices mode, the frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -130,6 +130,8 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 { "error": "INVALID_CREDENTIALS", "message": "Email or password is incorrect", "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }
 ```
 
+A few errors add a machine-readable `details` field; it is omitted otherwise. At present only `409 SPLIT_CHANGED` uses it, carrying the current bill split.
+
 | Endpoint | Who | Purpose |
 |---|---|---|
 | `POST /api/v1/auth/signup` | public | Owner sign-up; creates the restaurant's tenant ID |
@@ -168,10 +170,10 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 
 | `GET /api/v1/diner/bill` | diner | The table's bill: lines, total, orders in progress, split and shares (your share has `me: true`) |
 | `POST /api/v1/diner/bill/request` | diner | Ask for the bill (the waiters are alerted once) |
-| `PUT /api/v1/diner/bill/split` | diner | `{"mode":"NONE"}`, `{"mode":"EQUAL","ways":3}` or `{"mode":"BY_ITEMS","sharedBy":[{"orderItemId":12,"dinerIds":["…","…"]}]}` |
+| `PUT /api/v1/diner/bill/split` | diner | `{"mode":"NONE","version":0}`, `{"mode":"EQUAL","ways":3,"version":0}` or `{"mode":"BY_ITEMS","version":0,"sharedBy":[{"orderItemId":12,"dinerIds":["…","…"]}]}`. `version` is the bill's `splitVersion` as last seen; if someone changed the split meanwhile: `409 SPLIT_CHANGED` with the current split in `details` |
 | `GET /api/v1/bills?status=OPEN&requested=true` | waiter, owner | Bills, oldest first |
 | `GET /api/v1/table-sessions/{id}/bill`, `PUT …/bill/split` | waiter, owner | See a table's bill; set its split |
-| `POST /api/v1/table-sessions/{id}/bill/paid` | waiter, owner | Record payment at the counter (no payment integration); every order must be served, rejected or cancelled; closes the session; safe to repeat |
+| `POST /api/v1/table-sessions/{id}/bill/paid` | waiter, owner | Record payment at the counter (no payment integration). Orders still with the kitchen block it; READY orders too, unless the body is `{"serveReadyOrders": true}`, which marks them served in the same action. Closes the session; safe to repeat |
 
 Diner ordering calls answer `403 TABLE_ACCESS_REVOKED` once the table's QR code has been rotated (or the table removed), and `409 TABLE_SESSION_CLOSED` once the diner's session has closed; in both cases the diner scans the table's code and signs in again.
 | `GET /.well-known/jwks.json` | public | Public keys for verifying access tokens |

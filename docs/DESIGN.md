@@ -205,7 +205,7 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 ### DR-017: The bill is live until paid, then recorded (Phase 5)
 - **Choice:**
   - While a session is open, its bill (lines, total, shares) is computed on every read from the orders that were not rejected or cancelled. Prices were already fixed at placement (Phase 3). There is no tax (planning default).
-  - Marking it paid locks the session row and requires every order to be served, rejected or cancelled (`409 ORDERS_IN_PROGRESS` otherwise). It then records the total and each share (`bill_shares`), closes the session, withdraws open waiter calls and emits `BillPaid`, all in one transaction.
+  - Marking it paid locks the session row and requires every order to be served, rejected or cancelled (`409 ORDERS_IN_PROGRESS` otherwise). With `serveReadyOrders`, READY orders are marked SERVED by the paying staff member in the same transaction (owner review); PLACED, ACCEPTED and PREPARING orders still block payment. It then records the total and each share (`bill_shares`), closes the session, withdraws open waiter calls and emits `BillPaid`, all in one transaction.
   - Diners may keep ordering after asking for the bill; the bill updates.
   - Marking paid again returns the paid bill (`Idempotent-Replayed: true`).
 - **Alternative:** freeze the bill when it is requested, and block or re-request on later orders.
@@ -224,7 +224,14 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - `BY_ITEMS`: each diner pays for what they ordered, unless a line is assigned to other diners, who share it equally.
   - Leftover paise from a division go one each to the first shares: for items, to the sharers who joined the table first.
   - Diners are shown as "Diner 1, 2, …" in join order, never by email.
-  - Any diner at the table, a waiter or the owner may set the split; the last change wins.
+  - Any diner at the table, a waiter or the owner may set the split, with optimistic concurrency (owner review; it replaced "last change wins"). Each change names the `version` it was based on. A stale change gets `409 SPLIT_CHANGED`, with the current split in the error's optional `details` field. The check runs under the session row lock, so two changes based on the same version cannot both succeed. Optimistic concurrency was chosen over last change wins so that a diner never silently overwrites a split someone else just chose.
 - **Alternative:** fractional amounts with rounding at display; or banker's rounding.
 - **Why:** money is integer paise everywhere (DR-008), so the shares must add up to the total exactly. A deterministic rule means every screen shows the same amounts. Labels keep diners' emails private (organisation PII rule).
 - **Tested:** unit tests for each mode, the leftovers and strangers; a randomised check over 2,000 generated bills that shares always add up to the total and equal shares differ by at most one paisa; HTTP tests for each split and for invalid splits.
+
+### DR-019: An optional `details` field in the error format (owner review of Phase 5)
+- **Choice:** `{error, message, traceId}` gains an optional `details`, omitted unless set. Only `SPLIT_CHANGED` uses it, to return the current split.
+- **Alternative:** put the current split in the message text, or make the client re-fetch after every 409.
+- **Why:** the owner asked for the 409 to carry the current split. Machine-readable details avoid a second round trip and parsing text. Every existing error body is unchanged.
+- **Tested:** the error handler returns `details` only when given; the split conflict tests read it.
+

@@ -1,5 +1,43 @@
 # Phase log
 
+## Owner review of Phases 3–5 (2026-12-23)
+
+Phases 3–5 were approved, including U1–U23 and DR-011 to DR-018, with these changes. All are done and tested.
+
+1. **Bill split concurrency (replaces "last change wins" in U20):** optimistic concurrency.
+   - Every split change must send the `version` it was based on (`splitVersion` in the bill).
+   - A change based on an older version gets `409 SPLIT_CHANGED`, with the current split (mode, ways, shared items, version, shares) in the error's `details`.
+   - The version is checked under the session's row lock, so two changes based on the same version can never both succeed.
+   - Tested: a stale change is refused with the current split; of two simultaneous edits (diner and waiter), exactly one succeeds, and the other receives the winner's split.
+2. **Serve ready orders on payment (extends U19):** `POST /api/v1/table-sessions/{id}/bill/paid` with `{"serveReadyOrders": true}` marks the table's READY orders SERVED in the same transaction.
+   - Each such order's history records the paying waiter or owner, with the reason "Served when the bill was paid", and an `OrderStatusChanged` event is emitted.
+   - PLACED, ACCEPTED and PREPARING orders still block payment, and then nothing is served: the whole action rolls back.
+   - Without the option, READY orders block payment, and the message names the option.
+   - Tested: payment with the option; refusal without it; each blocking state.
+3. **Phase 7 requirement (recorded here; see the Phase 7 notes below):** staff WebSocket connections end with the 15-minute access token.
+
+Confirmations requested in the review:
+
+- **(a) Stuck placements:** a scheduled job exists. `AbandonedPlacementSweeper` runs every 60 s (`tabletap.ordering.sweep-interval-ms`). It releases the stock of placements left PENDING for longer than `abandon-after` (5 min) and marks their keys ABANDONED; a retry is not needed.
+  - New tests: a stuck placement is still held at 4 minutes and released after 5, using a controlled clock rather than back-dated rows; and the job is registered with Spring's scheduler at a 1-minute fixed delay.
+- **(b) Timing tests:** first fixed with sleeps (event counting) and a wait for real token expiry. Both are now redone without fixed sleeps:
+  - **Billing events:** waited for with Awaitility, and a duplicate is ruled out with Awaitility's `during` (the count must hold steady).
+  - **Token expiry:** the application clock in tests is a `MutableClock` (real time plus an offset). The test moves it two minutes forward instead of waiting. It proves delivery to a second connection that is still valid, then uses Awaitility's `during` to check that the expired connection never receives the message.
+  - **Subscription readiness:** the fixed 300 ms "let the subscription settle" sleeps in the realtime tests are replaced by waiting until the broker's subscription registry holds the subscription.
+  - **Other negative checks** ("this table hears nothing") now first wait for a positive signal on another connection, then use Awaitility's `during`.
+
+**Error format addition:** `ApiError` gains an optional `details` field, omitted from the JSON unless set. It is used only for `SPLIT_CHANGED`; every other error is unchanged (`error`, `message`, `traceId`).
+
+## Notes for Phase 7 (frontend)
+
+- **Reconnect on token refresh:** a WebSocket connection stops receiving messages when its access token expires (DR-014). Staff access tokens last 15 minutes and diner tokens 3 hours. Every screen must therefore:
+  1. refresh the access token before it expires;
+  2. reconnect the WebSocket with the new token and resubscribe;
+  3. after every reconnect, including network drops, re-fetch current state over REST: open orders for the kitchen, open orders, calls and bills for waiters, and the session and bill for diners.
+  - Messages are not replayed (DR-015), so step 3 is what guarantees the kitchen never misses an order.
+  - Pushes carry `eventId`; ignore ones already seen.
+- **Bill split edits:** send `version` with every change. On `409 SPLIT_CHANGED`, show `details` (the current split) and let the diner decide again.
+
 ## Decisions made while unattended (Phases 3–5, night of 2026-12-22)
 
 The owner approved working through Phases 3, 4 and 5 without stopping, on these terms: record each question that would normally be asked, together with the choice and the reasoning. Each item below was decided following CLAUDE.md and is open to review.
@@ -103,11 +141,11 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
 - Why: one source of truth, and a late dessert simply appears on the bill. Freezing would need re-requests and stale-total handling.
 
 **U19. When can a bill be marked paid?**
-- Chosen: only when every order is served, rejected or cancelled (`ORDERS_IN_PROGRESS` otherwise).
+- Chosen: only when every order is served, rejected or cancelled (`ORDERS_IN_PROGRESS` otherwise). *Changed in review: READY orders can be served as part of the payment (`serveReadyOrders`).*
 - Why: an order still cooking could otherwise be paid for and then cancelled, or left off the record. The waiter serves or cancels it first.
 
 **U20. Who sets the split, and how are diners identified?**
-- Chosen: any diner at the table, a waiter or the owner, with the last change winning. Diners are "Diner n" in join order.
+- Chosen: any diner at the table, a waiter or the owner, with the last change winning. Diners are "Diner n" in join order. *Changed in review: optimistic concurrency with a split version instead of last change wins.*
 - Why: the brief says "split equally or by items" without an owner. Showing emails would expose other diners' personal data (organisation PII rule).
 
 **U21. How are leftover paise handled?**
@@ -124,7 +162,7 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
 
 
 
-## Phase 5: Billing (done unattended; awaiting review)
+## Phase 5: Billing (approved 2026-12-23, with the changes under "Owner review" above)
 
 ### Built
 - **Bill (DR-017):**
@@ -149,7 +187,7 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
 ### Deviations from the brief
 - None. The brief's `bills` and `bill_shares` tables are joined by `bill_item_assignments`, which stores who shares which item for by-item splits.
 
-## Phase 4: Realtime (done unattended; awaiting review)
+## Phase 4: Realtime (approved 2026-12-23)
 
 ### Built
 - **WebSocket:**
@@ -179,7 +217,7 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
 - None. `spring-boot-starter-websocket` is the brief's "Spring WebSocket with STOMP".
 - The event set gains `WaiterCallAcknowledged`; the brief's list is a minimum.
 
-## Phase 3: Ordering core (done unattended; awaiting review)
+## Phase 3: Ordering core (approved 2026-12-23)
 
 ### Built
 - **Table sessions:**
