@@ -132,6 +132,19 @@ class IdempotencyKeys {
                 errorCode, Timestamp.from(clock.instant()), sessionDinerId, key));
     }
 
+    /**
+     * Lets the next request with this key take a PENDING claim over immediately (same order ID), instead of
+     * waiting for {@code pendingTakeoverAfter}: used when the placement could not finish because another
+     * service was unavailable.
+     */
+    void releaseForRetry(UUID sessionDinerId, String key) {
+        Instant takeoverNow = clock.instant().minus(properties.pendingTakeoverAfter());
+        ownTransaction.executeWithoutResult(status -> jdbc.update("""
+                update ordering.idempotency_keys set updated_at = ?
+                where session_diner_id = ? and idempotency_key = ? and status = 'PENDING'""",
+                Timestamp.from(takeoverNow), sessionDinerId, key));
+    }
+
     /** The outcome after losing a race to finish the same claim. */
     Claim outcome(UUID sessionDinerId, String key) {
         return jdbc.query("""

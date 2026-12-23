@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.tabletap.common.events.DomainEvent;
 import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.EventBusUnavailableException;
 import com.tabletap.common.events.EventPublisher;
 import com.tabletap.common.events.identity.RestaurantRegistered;
 import com.tabletap.common.tenant.RestaurantId;
@@ -40,7 +41,11 @@ class OutboxRelayTest {
     private final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     private final List<EventEnvelope<? extends DomainEvent>> published = new CopyOnWriteArrayList<>();
     private final AtomicInteger failuresLeft = new AtomicInteger();
+    private final AtomicInteger outagesLeft = new AtomicInteger();
     private final EventPublisher publisher = event -> {
+        if (outagesLeft.getAndDecrement() > 0) {
+            throw new EventBusUnavailableException("broker unreachable", new java.io.IOException("refused"));
+        }
         if (failuresLeft.getAndDecrement() > 0) {
             throw new IllegalStateException("broker down");
         }
@@ -145,6 +150,25 @@ class OutboxRelayTest {
         assertThat(published).extracting(EventEnvelope::eventId).containsExactly(next.eventId());
         assertThat(jdbc.queryForObject("select attempts from outbox_test.outbox_events where event_id = ?",
                 Integer.class, poison.eventId())).isEqualTo(properties.maxAttempts());
+    }
+
+    @Test
+    void anOutageOfTheBusNeverParksEventsHoweverLongItLasts() {
+        var first = event("first");
+        var second = event("second");
+        appendCommitted(first);
+        appendCommitted(second);
+        outagesLeft.set(properties.maxAttempts() * 3);
+
+        for (int i = 0; i < properties.maxAttempts() * 3; i++) {
+            relay.relayAll();
+        }
+        assertThat(published).isEmpty();
+        assertThat(jdbc.queryForObject("select attempts from outbox_test.outbox_events where event_id = ?",
+                Integer.class, first.eventId())).as("an outage spends no attempts").isZero();
+
+        relay.relayAll();
+        assertThat(published).extracting(EventEnvelope::eventId).containsExactly(first.eventId(), second.eventId());
     }
 
     @Test

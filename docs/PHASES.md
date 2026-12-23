@@ -167,6 +167,70 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
 
 
 
+## Phase 6: Microservices mode (awaiting approval)
+
+### Built
+- **Six services from the same modules:**
+  - `apps/identity-service`, `catalog-service`, `ordering-service`, `realtime-service` and `notification-service` (ports 8081–8085). Each has its own PostgreSQL database (`tabletap_<module>`) and runs the same module code as combined mode.
+  - `apps/gateway` (port 8080) is the one public entry point.
+  - Switching mode is configuration only: the `microservices` profile plus `tabletap-microservices.yml`. Business code is unchanged, apart from the catalog outage handling in ordering described below.
+- **Catalog over HTTP (DR-020, DR-021, DR-022):**
+  - Catalog's interfaces moved to `modules/catalog-api`, which also holds the HTTP contract. `modules/catalog-client` implements those interfaces with a `RestClient` HTTP interface.
+  - Catalog serves `/internal/v1/catalog/**`, protected by a shared service token (`X-Internal-Token`, compared as SHA-256 digests). The gateway strips that header from client requests.
+  - Resilience4j provides connect and read timeouts, retry only on transient failures, and a circuit breaker. An unreachable catalog becomes `503 SERVICE_UNAVAILABLE` with `Retry-After`.
+  - Ordering releases the idempotency key on a catalog outage, so a retry with the same key can proceed. A lost reservation response is recovered by the existing takeover rule.
+- **RabbitMQ (DR-023):**
+  - One topic exchange with routing key `<Type>.v<N>`.
+  - One durable queue per consumer, each with its own dead-letter queue.
+  - Publisher confirms are on. A failed delivery is retried with exponential backoff (4 attempts), then dead-lettered.
+  - The outbox relay treats a broker outage as "try later" (`EventBusUnavailableException`): it does not count attempts, so an outage of any length never parks events.
+- **Redis (DR-024, DR-025, DR-026):**
+  - **Cache:** keys carry a per-restaurant generation, so invalidation is one `INCR`.
+  - **Rate limits:** Bucket4j with Lettuce; buckets are shared across instances and fail open.
+  - **Live updates:** fanned out across realtime instances by pub/sub, with local delivery if publishing fails. Subscription retries in the background, so realtime starts even when Redis is down.
+- **Tokens (DR-027):**
+  - Services verify JWTs against identity's JWKS.
+  - The gateway also checks signature, expiry and audience, and rate-limits per client IP. Authorisation stays in the services.
+- **Health (DR-028):** readiness depends on PostgreSQL only. RabbitMQ and Redis outages degrade the services (the outbox holds events; cache, limits and fan-out fall back) instead of taking them out of rotation.
+- **WSL scripts:**
+  - `scripts/install-deps.sh` (sudo, run by the owner) installs PostgreSQL 18 from the PostgreSQL apt repository, plus RabbitMQ and Redis from Ubuntu. It creates one database role, five databases, and a RabbitMQ vhost and user (no management UI access).
+  - `start-microservices.sh` and `stop-microservices.sh` build once, start the six services in the background with the Maven wrapper, write `logs/<service>.log`, wait for readiness, and stop gracefully.
+  - Configuration comes from `.env.microservices` (gitignored); `.env.microservices.example` is committed.
+- **Optional Docker:** `docker-compose.microservices.yml` with `docker/service.Dockerfile`. CI validates it with `docker compose config`; nothing Docker-related runs locally.
+- **Architecture rules:**
+  - Clients may depend only on their module's API.
+  - `platform/*` may depend on no module.
+  - Each rule is checked against a fixture that breaks it.
+- **Tests:** `./mvnw clean verify` runs 362 tests (up from 286 at the end of Phase 5), all passing with no Docker, RabbitMQ or Redis running. New:
+  - **Catalog client:** 8 tests against a stub HTTP server (timeouts, retries, circuit breaker, 404).
+  - **Combined-app tests:** the internal catalog API and its token (4); ordering during a catalog outage (4: unreachable, lost response, release failure, retry with the same key).
+  - **Outbox:** an outage never parks events.
+  - **RabbitMQ topology:** 3 tests.
+  - **Redis and RabbitMQ unavailable:** 5 tests showing the degraded behaviour.
+  - **Gateway routing:** 20 tests (routes, header stripping, token checks, error format).
+  - **Service startup:** one test per service with RabbitMQ and Redis down. Sign-up still succeeds and its event waits in the outbox.
+- **Run against the real dependencies on this machine (2026-12-23):**
+  - The `containers` tests passed against RabbitMQ 3.9.27 and Redis 6.0.16 installed in WSL (`TABLETAP_TEST_*_URI`): RabbitMQ 3, Redis 4, gateway rate limit 1. In CI they run against RabbitMQ 4.1 and Redis 8 in Testcontainers.
+  - `scripts/start-microservices.sh` started all six services.
+  - The `microservices-e2e` test passed through the gateway: owner sign-up, the restaurant created in catalog from the event, menu and table, the kitchen screen over WebSocket, diner sign-in with the code from the notification log, order, kitchen states pushed live, bill and payment.
+  - The first e2e run failed: the kitchen screen's STOMP connection did not complete within the test client's fixed 5 s wait. The next run passed unchanged. The likely cause is the first connection to a cold realtime service (first JWKS fetch); this is an inference, since no refusal was recorded. The e2e test now waits up to 20 s for that connection, and the next run passed.
+  - The stack stopped cleanly with `scripts/stop-microservices.sh`.
+
+### Decisions
+- DR-020 to DR-028 in `docs/DESIGN.md`.
+
+### Deviations from the brief (for approval)
+1. **Jaeger is not installed yet:** it comes with tracing in Phase 8 and will be added to `install-deps.sh` then.
+2. **Older broker versions in WSL:**
+   - RabbitMQ (3.9.27) and Redis (6.0.16) come from Ubuntu 22.04's packages, older than CI's RabbitMQ 4.1 and Redis 8; PostgreSQL 18 comes from the PostgreSQL apt repository.
+   - The code uses no feature newer than those versions, and the tests passed against both sets.
+   - RabbitMQ 3.9 no longer gets upstream support; installing RabbitMQ's own apt repository would bring 4.x, at the cost of a longer setup script.
+3. **Resilience4j without its Spring Boot starter:** the core modules are configured in code (DR-022). The starter is configured through annotations and properties, and was not needed.
+4. **The gateway does not depend on `common`:** `common` is Servlet-based and the gateway is reactive. Its small JSON error writer duplicates the error format.
+5. **Internal service token (DR-021):** a shared secret, not per-service credentials or mTLS. Acceptable for a local demo; a real deployment would use per-service identities.
+6. **Rate limits fail open (DR-025):** when Redis is down, OTP, login and call-waiter requests are not limited, rather than refused.
+7. **One extra HTTP call per diner request:** in microservices mode, each diner request to ordering, and each diner WebSocket connection or subscription in realtime, makes one HTTP call to catalog. The call confirms the table still exists and its QR token has not been rotated since sign-in. In combined mode the same check is an in-process call. Caching it would delay token revocation, so it is not cached for now.
+
 ## Phase 5: Billing (approved 2026-12-23, with the changes under "Owner review" above)
 
 ### Built

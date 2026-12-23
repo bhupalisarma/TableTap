@@ -7,6 +7,6 @@ package com.tabletap.common.config;
 public enum RunMode {
     /** One process with every module; in-memory events, Caffeine cache, in-memory realtime fan-out. */
     COMBINED,
-    /** One process per module; RabbitMQ, Redis and a gateway. Implemented in Phase 6. */
+    /** One process per module; RabbitMQ, Redis and a gateway. */
     MICROSERVICES
 }

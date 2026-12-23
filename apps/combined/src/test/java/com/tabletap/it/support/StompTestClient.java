@@ -47,6 +47,11 @@ public final class StompTestClient implements AutoCloseable {
 
     /** Connects; the future fails (or {@link #refusal} completes) if the server refuses the token. */
     public static StompTestClient connect(int port, String accessToken, JsonMapper json) {
+        return connect(port, accessToken, json, Duration.ofSeconds(5));
+    }
+
+    /** As above, with a longer wait for a cold server (the microservices e2e: first JWKS fetch, cold JVM). */
+    public static StompTestClient connect(int port, String accessToken, JsonMapper json, Duration wait) {
         StompTestClient c = new StompTestClient(json);
         StompHeaders connect = new StompHeaders();
         if (accessToken != null) {
@@ -54,7 +59,7 @@ public final class StompTestClient implements AutoCloseable {
         }
         try {
             c.session = c.client.connectAsync("ws://localhost:" + port + "/ws", new WebSocketHttpHeaders(), connect,
-                    c.new Handler()).get(5, TimeUnit.SECONDS);
+                    c.new Handler()).get(wait.toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException | TimeoutException e) {
             c.refusal.complete("connection failed: " + e.getCause());
         } catch (InterruptedException e) {

@@ -27,6 +27,9 @@ class ModuleBoundaryTest {
             assertThat(PRODUCTION.contain(config)).as("imported %s", config).isTrue();
         }
         assertThat(PRODUCTION.contain("com.tabletap.common.events.EventPublisher")).isTrue();
+        assertThat(PRODUCTION.contain("com.tabletap.catalog.client.CatalogClient")).isTrue();
+        assertThat(PRODUCTION.contain("com.tabletap.platform.microservices.RabbitEventBus")).isTrue();
+        assertThat(PRODUCTION.contain("com.tabletap.platform.inmemory.InMemoryEventBus")).isTrue();
         assertThat(PRODUCTION.stream().anyMatch(c -> c.getPackageName().startsWith("com.tabletap.archfixture")))
                 .as("test fixtures must not be analysed as production code").isFalse();
     }

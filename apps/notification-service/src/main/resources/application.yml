@@ -1,0 +1,31 @@
+# notification-service. Shared microservices settings come from tabletap-microservices.yml (platform-microservices).
+# Profiles: "microservices" plus an environment, e.g. SPRING_PROFILES_ACTIVE=microservices,local
+spring:
+  application:
+    name: notification-service
+  config:
+    import: classpath:tabletap-microservices.yml
+  datasource:
+    url: ${NOTIFICATION_DB_URL:jdbc:postgresql://localhost:5432/tabletap_notification}
+
+server:
+  port: ${NOTIFICATION_SERVICE_PORT:8085}
+
+tabletap:
+  security:
+    jwks-url: ${IDENTITY_JWKS_URL:http://localhost:8081/.well-known/jwks.json}
+  notification:
+    sender: smtp                             # SMTP settings: SPRING_MAIL_HOST, _PORT, _USERNAME, _PASSWORD
+    from: ${EMAIL_FROM:}
+    frontend-base-url: ${FRONTEND_BASE_URL:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+tabletap:
+  notification:
+    sender: ${EMAIL_SENDER:console}   # prints emails (including codes) to this service's log
+    from: ${EMAIL_FROM:no-reply@tabletap.local}
+    frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:5173}

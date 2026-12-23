@@ -23,6 +23,7 @@ import com.tabletap.catalog.api.ReservationLine;
 import com.tabletap.catalog.api.ReservationResult;
 import com.tabletap.catalog.api.ReservedLine;
 import com.tabletap.catalog.api.StockReservations;
+import com.tabletap.common.error.DependencyUnavailableException;
 import com.tabletap.common.events.ordering.OrderStatus;
 import com.tabletap.common.security.AuthenticatedUser;
 import com.tabletap.common.tenant.RestaurantId;
@@ -57,6 +58,8 @@ public class OrderPlacement {
     private enum Recorded { OK, SESSION_CLOSED, LOST_RACE }
 
     private final TableSessions sessions;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OrderPlacement.class);
+
     private final IdempotencyKeys keys;
     private final StockReservations stock;
     private final OrderRepository orders;
@@ -99,8 +102,17 @@ public class OrderPlacement {
         };
 
         // 2. Reserve
-        ReservationResult reservation = stock.reserve(restaurant, orderId,
-                lines.stream().map(l -> new ReservationLine(l.itemId(), l.quantity())).toList());
+        ReservationResult reservation;
+        try {
+            reservation = stock.reserve(restaurant, orderId,
+                    lines.stream().map(l -> new ReservationLine(l.itemId(), l.quantity())).toList());
+        } catch (DependencyUnavailableException e) {
+            // Stock may or may not have been reserved. Hand the key back at once: a retry with the same key
+            // takes it over with the same order ID, and reserving is idempotent per order ID. If nobody
+            // retries, the sweeper releases whatever was reserved.
+            keys.releaseForRetry(seat.sessionDinerId(), idempotencyKey);
+            throw e;
+        }
         if (reservation instanceof ReservationResult.Rejected rejected) {
             String code = switch (rejected.reason()) {
                 case ITEM_UNAVAILABLE -> "ITEMS_UNAVAILABLE";
@@ -132,8 +144,13 @@ public class OrderPlacement {
         return switch (outcome) {
             case OK -> new Result(orders.findByIdAndRestaurantId(orderId, restaurant.value()).orElseThrow(), false);
             case SESSION_CLOSED -> {
-                keys.reject(seat.sessionDinerId(), idempotencyKey, "TABLE_SESSION_CLOSED");
-                stock.release(restaurant, orderId);
+                // Release first: if it fails, the key stays PENDING and the sweeper releases the stock later.
+                try {
+                    stock.release(restaurant, orderId);
+                    keys.reject(seat.sessionDinerId(), idempotencyKey, "TABLE_SESSION_CLOSED");
+                } catch (DependencyUnavailableException e) {
+                    log.warn("Could not release stock of order {} at a closed table now; the sweeper will", orderId);
+                }
                 throw OrderingErrors.sessionClosed();
             }
             case LOST_RACE -> switch (keys.outcome(seat.sessionDinerId(), idempotencyKey)) {

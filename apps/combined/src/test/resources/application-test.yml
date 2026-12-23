@@ -1,5 +1,8 @@
 # Test-only settings, layered on top of the "combined" profile.
 tabletap:
+  internal-api:
+    token: test-only-internal-token-not-a-secret-0001   # so the internal API contract can be tested
+
   web:
     allowed-origins: http://localhost:5173
   identity:

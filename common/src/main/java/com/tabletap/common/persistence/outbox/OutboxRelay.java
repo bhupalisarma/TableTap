@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.tabletap.common.events.DomainEvent;
+import com.tabletap.common.events.EventBusUnavailableException;
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventPublisher;
 import com.tabletap.common.events.KnownEvents;
@@ -46,6 +47,7 @@ public class OutboxRelay implements SmartLifecycle {
     private final AtomicBoolean wakeUpQueued = new AtomicBoolean();
     private volatile ScheduledExecutorService executor;
     private long runs;
+    private volatile boolean busUnavailable;
 
     public OutboxRelay(ObjectProvider<ModuleOutbox> outboxes, EventPublisher publisher, TransactionTemplate transactions,
             JsonMapper jsonMapper, OutboxProperties properties, Clock clock) {
@@ -92,6 +94,17 @@ public class OutboxRelay implements SmartLifecycle {
                     publisher.publish(deserialize(event));
                     outbox.markPublished(event.id(), clock.instant());
                     done++;
+                    if (busUnavailable) {
+                        busUnavailable = false;
+                        log.info("Event bus available again; relaying waiting events");
+                    }
+                } catch (EventBusUnavailableException e) {
+                    // The bus is down, not this event: wait for it without spending the event's attempts.
+                    if (!busUnavailable) {
+                        busUnavailable = true;
+                        log.warn("Event bus unavailable; events wait in the outbox until it is back: {}", e.toString());
+                    }
+                    return -1;
                 } catch (RuntimeException e) {
                     int attempts = outbox.markFailed(event.id(), e.toString());
                     if (attempts >= properties.maxAttempts()) {

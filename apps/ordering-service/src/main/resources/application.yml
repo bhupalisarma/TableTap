@@ -1,0 +1,19 @@
+# ordering-service. Shared microservices settings come from tabletap-microservices.yml (platform-microservices).
+# Profiles: "microservices" plus an environment, e.g. SPRING_PROFILES_ACTIVE=microservices,local
+spring:
+  application:
+    name: ordering-service
+  config:
+    import: classpath:tabletap-microservices.yml
+  datasource:
+    url: ${ORDERING_DB_URL:jdbc:postgresql://localhost:5432/tabletap_ordering}
+
+server:
+  port: ${ORDERING_SERVICE_PORT:8083}
+
+tabletap:
+  security:
+    jwks-url: ${IDENTITY_JWKS_URL:http://localhost:8081/.well-known/jwks.json}
+  clients:
+    catalog:
+      base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}

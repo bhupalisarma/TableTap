@@ -41,6 +41,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> handleApi(ApiException ex) {
+        if (ex instanceof DependencyUnavailableException unavailable) {
+            log.warn("Dependency {} unavailable: {}", unavailable.dependency(), String.valueOf(ex.getCause()));
+            return ResponseEntity.status(ex.status())
+                    .header("Retry-After", String.valueOf(DependencyUnavailableException.RETRY_AFTER_SECONDS))
+                    .body(new ApiError(ex.code(), ex.getMessage(), TraceIds.current(), ex.details()));
+        }
         return ResponseEntity.status(ex.status())
                 .body(new ApiError(ex.code(), ex.getMessage(), TraceIds.current(), ex.details()));
     }

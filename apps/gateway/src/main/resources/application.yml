@@ -1,0 +1,87 @@
+# Gateway (microservices mode only): the one public entry point. Services must not be reachable directly.
+# Profiles: an environment, e.g. SPRING_PROFILES_ACTIVE=local. Values from environment variables.
+spring:
+  application:
+    name: gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  data:
+    redis:
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1s
+      connect-timeout: 2s
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 2000      # ms
+            response-timeout: 10s
+          default-filters:
+            # Only services send this header, and only to /internal/** which is never routed: strip any copy
+            # a client sends.
+            - RemoveRequestHeader=X-Internal-Token
+          # Order matters: the first matching route wins. /internal/** and /actuator/** match nothing: 404.
+          routes:
+            - id: identity-diner-otp
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/diner/otp/**
+            - id: identity
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/staff/**,/.well-known/jwks.json
+            - id: catalog
+              uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/restaurant/**,/api/v1/tables/**,/api/v1/menu/**,/api/v1/public/**
+            - id: ordering
+              uri: ${ORDERING_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/v1/diner/**,/api/v1/orders/**,/api/v1/table-sessions/**,/api/v1/waiter-calls/**,/api/v1/bills/**
+            - id: realtime
+              uri: ${REALTIME_SERVICE_URL:http://localhost:8084}   # WebSocket upgrade is proxied as ws://
+              predicates:
+                - Path=/ws/**
+
+server:
+  port: ${GATEWAY_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    redis:
+      enabled: false   # Redis down only disables the coarse rate limit (fail open)
+
+tabletap:
+  gateway:
+    jwks-url: ${IDENTITY_JWKS_URL:http://localhost:8081/.well-known/jwks.json}
+    jwt-issuer: ${JWT_ISSUER:tabletap}
+    key-prefix: "tabletap:"
+    rate-limit:
+      capacity: ${GATEWAY_RATE_LIMIT_PER_MINUTE:300}   # chosen default, not measured
+      period: 1m
+      timeout: 1s
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+logging:
+  structured:
+    format:
+      console: ecs

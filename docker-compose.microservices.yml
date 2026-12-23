@@ -1,0 +1,108 @@
+# OPTIONAL: microservices mode in Docker, for anyone who has it. The supported local path needs no Docker:
+# scripts/install-deps.sh + scripts/start-microservices.sh (see README).
+#   cp .env.microservices.example .env.microservices   (fill in the change-me values)
+#   docker compose -f docker-compose.microservices.yml --env-file .env.microservices up --build
+# Gateway: http://localhost:8080. Only the gateway (and the RabbitMQ UI) are published on the host.
+x-service: &service
+  build:
+    context: .
+    dockerfile: docker/service.Dockerfile
+  restart: unless-stopped
+  env_file: .env.microservices
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+x-service-env: &service-env
+  SPRING_PROFILES_ACTIVE: microservices,local
+  RABBITMQ_HOST: rabbitmq
+  REDIS_HOST: redis
+  IDENTITY_JWKS_URL: http://identity-service:8081/.well-known/jwks.json
+  CATALOG_SERVICE_URL: http://catalog-service:8082
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\""]
+      interval: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-tabletap}
+    ports:
+      - "127.0.0.1:15672:15672"   # management UI (dead-letter queues)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  identity-service:
+    <<: *service
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { SERVICE: identity-service } }
+    environment:
+      <<: *service-env
+      IDENTITY_DB_URL: jdbc:postgresql://postgres:5432/tabletap_identity
+
+  catalog-service:
+    <<: *service
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { SERVICE: catalog-service } }
+    environment:
+      <<: *service-env
+      CATALOG_DB_URL: jdbc:postgresql://postgres:5432/tabletap_catalog
+
+  ordering-service:
+    <<: *service
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { SERVICE: ordering-service } }
+    environment:
+      <<: *service-env
+      ORDERING_DB_URL: jdbc:postgresql://postgres:5432/tabletap_ordering
+
+  realtime-service:
+    <<: *service
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { SERVICE: realtime-service } }
+    environment:
+      <<: *service-env
+      REALTIME_DB_URL: jdbc:postgresql://postgres:5432/tabletap_realtime
+
+  notification-service:
+    <<: *service
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { SERVICE: notification-service } }
+    environment:
+      <<: *service-env
+      NOTIFICATION_DB_URL: jdbc:postgresql://postgres:5432/tabletap_notification
+
+  gateway:
+    <<: *service
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { SERVICE: gateway } }
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      REDIS_HOST: redis
+      IDENTITY_JWKS_URL: http://identity-service:8081/.well-known/jwks.json
+      IDENTITY_SERVICE_URL: http://identity-service:8081
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      ORDERING_SERVICE_URL: http://ordering-service:8083
+      REALTIME_SERVICE_URL: http://realtime-service:8084
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  postgres-data:

@@ -105,13 +105,47 @@ final class ModuleRules {
                 .because("a module never reads another module's tables (hard rule 6)");
     }
 
+    /**
+     * A module's HTTP client (microservices mode) stands in for the module in other services, where the
+     * module's implementation is absent: it may use the module's api, never its internals.
+     */
+    static ArchRule clientsUseOnlyTheirModulesApi(String root) {
+        return classes().that().resideInAnyPackage(MODULES.stream().map(m -> root + "." + m + ".client..").toArray(String[]::new))
+                .should(new ArchCondition<>("use only their own module's api") {
+                    @Override
+                    public void check(JavaClass source, ConditionEvents events) {
+                        String own = moduleOf(root, source.getPackageName()).orElseThrow();
+                        for (Dependency dependency : source.getDirectDependenciesFromSelf()) {
+                            String targetPackage = dependency.getTargetClass().getBaseComponentType().getPackageName();
+                            if (moduleOf(root, targetPackage).filter(own::equals).isPresent()
+                                    && !isInPackage(targetPackage, root + "." + own + ".api")
+                                    && !isInPackage(targetPackage, root + "." + own + ".client")) {
+                                events.add(SimpleConditionEvent.violated(dependency, dependency.getDescription()));
+                            }
+                        }
+                    }
+                })
+                .allowEmptyShould(true)
+                .because("the client runs in services that do not contain the module's implementation");
+    }
+
+    /** Run-mode implementations serve every module through the ports in common, and know none of them. */
+    static ArchRule platformDependsOnNoModule(String root) {
+        return noClasses().that().resideInAPackage(root + ".platform..")
+                .should().dependOnClassesThat().resideInAnyPackage(modulePackages(root))
+                .allowEmptyShould(true)
+                .because("a platform implementation must work for whichever modules a service contains");
+    }
+
     static List<ArchRule> all(String root) {
         return List.of(
                 modulesUseEachOtherOnlyThroughTheirApi(root),
                 modulesDoNotDependOnPlatformImplementations(root),
                 commonDependsOnNoModule(root),
                 apiDoesNotExposeInternals(root),
-                entitiesLiveInTheirModulesSchema(root));
+                entitiesLiveInTheirModulesSchema(root),
+                clientsUseOnlyTheirModulesApi(root),
+                platformDependsOnNoModule(root));
     }
 
     static Optional<String> moduleOf(String root, String packageName) {

@@ -1,0 +1,128 @@
+# Settings shared by every service in microservices mode. Each service imports this file from its own
+# application.yml (spring.config.import) and sets only its own keys: port, database, module settings.
+# All environment-specific values come from environment variables; see .env.microservices.example.
+spring:
+  datasource:
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      connection-timeout: 5000
+  jpa:
+    open-in-view: false
+    properties:
+      hibernate.default_batch_fetch_size: 50
+    hibernate:
+      ddl-auto: validate
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME}
+    password: ${RABBITMQ_PASSWORD}
+    virtual-host: ${RABBITMQ_VHOST:tabletap}
+    publisher-confirm-type: simple    # the outbox marks an event sent only after the broker confirms it
+    connection-timeout: 5s
+  data:
+    redis:
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1s
+      connect-timeout: 2s
+
+server:
+  shutdown: graceful
+  # Requests arrive through the gateway: take the client IP (rate limits) from X-Forwarded-For, trusted only
+  # from internal addresses (Tomcat's default internal-proxy ranges). Services must not be reachable directly.
+  forward-headers-strategy: native
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    # Readiness depends only on what a request cannot do without (the database); RabbitMQ and Redis
+    # outages degrade the service (outbox holds events, cache misses, fan-out local only) and are logged.
+    rabbit:
+      enabled: false
+    redis:
+      enabled: false
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+spring.data.web.pageable:
+  max-page-size: 100
+
+tabletap:
+  web:
+    allowed-origins: ${FRONTEND_ORIGIN}
+  internal-api:
+    token: ${INTERNAL_API_TOKEN:}     # same value in every service; >= 32 characters
+  security:
+    jwt-issuer: ${JWT_ISSUER:tabletap}
+  microservices:
+    events:
+      exchange: tabletap.events
+      max-attempts: 4
+      initial-backoff: 500ms
+      backoff-multiplier: 2.0
+      max-backoff: 10s
+      concurrency: 2
+      confirm-timeout: 5s
+    redis:
+      key-prefix: "tabletap:"
+      rate-limit-timeout: 1s
+    caches:
+      menu:
+        ttl: 10m
+
+---
+# The run mode is chosen by profile, as in the combined app (profile "combined"): without this profile a
+# service refuses to start (tabletap.mode is required).
+spring:
+  config:
+    activate:
+      on-profile: microservices
+tabletap:
+  mode: microservices
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+tabletap:
+  web:
+    allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+logging:
+  structured:
+    format:
+      console: ecs

@@ -8,6 +8,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -49,7 +51,35 @@ public class SecurityConfiguration {
             "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**",
             "/error");
 
+    /**
+     * {@code /internal/**}: service-to-service calls with the shared service token only (see
+     * {@link InternalApi}). Evaluated before the public chain, which never sees these paths.
+     */
     @Bean
+    @Order(1)
+    SecurityFilterChain internalApiSecurity(HttpSecurity http, InternalApiProperties properties, ApiErrorWriter errors)
+            throws Exception {
+        http
+                .securityMatcher(InternalApi.PATH_PREFIX + "**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .anonymous(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(new InternalApi.TokenFilter(properties), AuthorizationFilter.class)
+                .authorizeHttpRequests(a -> a.anyRequest().hasRole(InternalApi.ROLE))
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint((req, res, ex) -> errors.write(res, HttpStatus.UNAUTHORIZED.value(),
+                                ErrorCodes.UNAUTHENTICATED, "Service authentication is required"))
+                        .accessDeniedHandler((req, res, ex) -> errors.write(res, HttpStatus.FORBIDDEN.value(),
+                                ErrorCodes.FORBIDDEN, "You are not allowed to do this")));
+        return http.build();
+    }
+
+    @Bean
+    @Order(2)
     SecurityFilterChain apiSecurity(HttpSecurity http, ObjectProvider<PublicEndpoints> publicEndpoints,
             ApiErrorWriter errors) throws Exception {
         List<String> open = new ArrayList<>(ALWAYS_PUBLIC);

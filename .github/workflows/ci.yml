@@ -25,10 +25,16 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # -Pcontainers also runs the tests tagged "containers" (Testcontainers), which need the Docker
-      # daemon GitHub's runners provide. Locally, ./mvnw verify skips them.
+      # -Pcontainers also runs the tests tagged "containers" (Testcontainers: PostgreSQL, RabbitMQ, Redis),
+      # which need the Docker daemon GitHub's runners provide. Locally, ./mvnw verify skips them.
+      # The microservices end-to-end test needs the running stack and is not part of this build.
       - name: Build and test
         run: ./mvnw -B -ntp verify -Pcontainers
+
+      - name: Validate the optional Docker Compose file
+        run: |
+          cp .env.microservices.example .env.microservices
+          docker compose -f docker-compose.microservices.yml --env-file .env.microservices config -q
 
       - name: Upload test reports
         if: failure()

@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–5 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode. Microservices mode, the frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–5 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode. Phase 6 (microservices mode) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -29,7 +29,9 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 | HikariCP | 7.1.0 | Boot BOM |
 | Flyway | 12.11.0 | Boot BOM; run once per module schema |
 | PostgreSQL JDBC | 42.7.15 | Boot BOM |
-| PostgreSQL server | 18 | Tests use 18.7 (embedded) and `postgres:18-alpine` (CI) |
+| PostgreSQL server | 18 | Tests use 18.7 (embedded) and `postgres:18-alpine` (CI); 18.7 in WSL from the PostgreSQL apt repository |
+| RabbitMQ server | 4.1 in CI; 3.9.27 in WSL | CI: `rabbitmq:4.1-alpine` (Testcontainers). WSL: Ubuntu 22.04 package, installed by `scripts/install-deps.sh` |
+| Redis server | 8 in CI; 6.0.16 in WSL | CI: `redis:8-alpine`. WSL: Ubuntu 22.04 package |
 | Caffeine | 3.3.1 | Boot BOM |
 | springdoc-openapi | 3.3.0 | Built against Boot 4.2.0 |
 | JUnit | 6.1.3 | Boot BOM |
@@ -39,7 +41,11 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 | Zonky embedded-postgres | 2.2.3 | PostgreSQL binaries 18.7.0 |
 | Testcontainers | 2.0.5 | Boot BOM |
 | ArchUnit | 1.5.1 | |
-| Bucket4j | 8.23.0 | Rate limiting (`bucket4j_jdk17-core`) |
+| Bucket4j | 8.23.0 | Rate limiting: `bucket4j_jdk17-core` (combined), `bucket4j_jdk17-lettuce` (microservices) |
+| Spring Cloud | 2026.0.1 | Built on Boot 4.2.1; Spring Cloud Gateway 5.1.1 (`spring-cloud-starter-gateway-server-webflux`) |
+| Spring AMQP (Spring Rabbit) | 4.2.1 | Boot BOM via `spring-boot-starter-rabbitmq`; RabbitMQ Java client 5.37.1 |
+| Spring Data Redis / Lettuce | 4.2.1 / 7.8.0 | Boot BOM |
+| Resilience4j | 2.4.0 | Core modules (`circuitbreaker`, `retry`, `micrometer`) via `resilience4j-bom`, configured in code (DR-022) |
 | Nimbus JOSE + JWT | 10.9.1 | Brought in by Spring Security's OAuth2 resource server |
 | ZXing | 3.6.0 | QR codes (`core` only; PNG output uses the JDK) |
 | GitHub Actions | checkout v7, setup-java v6, upload-artifact v7 | |
@@ -48,10 +54,6 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 
 | Item | Version | Phase |
 |---|---|---|
-| Spring Cloud (Gateway) | 2026.0.1 | 6 (built against Boot 4.2.1) |
-| Spring AMQP | 4.2.1 | 6 (Boot BOM) |
-| Lettuce (Redis) | 7.8.0 | 6 (Boot BOM) |
-| Resilience4j | 2.4.0 | 6 (`resilience4j-spring-boot4`) |
 | Micrometer / Micrometer Tracing | 1.18.1 / 1.8.1 | 8 (Boot BOM) |
 | OpenTelemetry | 1.68.0 | 8 (Boot BOM) |
 | Node | 24 | 7 (the exact version is pinned in `.nvmrc` when the frontend is created) |
@@ -62,20 +64,29 @@ Each version is checked again when its phase begins.
 
 ```
 common/                 Shared, no business logic: event envelope, ports (EventPublisher, CacheStore,
-                        RealtimeBroadcaster), tenant types, error format, security baseline,
-                        per-module Flyway migrations
+                        RateLimiter, RealtimeBroadcaster), tenant types, error format, security
+                        baseline (including the internal-API chain), per-module Flyway migrations
 modules/identity        Staff accounts, roles, diner OTP, JWT          (Phase 1)
+modules/catalog-api     Catalog's contract for other modules: interfaces and HTTP shapes  (Phase 6)
 modules/catalog         Restaurants, tables, QR tokens, menu, stock    (Phase 2)
+modules/catalog-client  Catalog's API over HTTP, with Resilience4j (microservices mode)   (Phase 6)
 modules/ordering        Sessions, orders, state machine, bills         (Phases 3 and 5)
 modules/realtime        WebSocket push to screens                      (Phase 4)
 modules/notification    Email sending                                  (Phase 1)
 platform/inmemory       Combined-mode implementations of the ports
+platform/microservices  Microservices-mode implementations: RabbitMQ events, Redis cache, rate
+                        limits and live-update fan-out, JWKS token verification   (Phase 6)
 apps/combined           The combined-mode Spring Boot app (all modules, one process)
+apps/*-service          Microservices mode: one app per module, each with its own database (Phase 6)
+apps/gateway            Microservices mode: Spring Cloud Gateway, the one public entry point (Phase 6)
+e2e                     The main flow through the gateway against a running stack (Phase 6)
 test-support            Embedded PostgreSQL for tests (no Docker)
 architecture-tests      Fails the build when module boundaries are broken
+scripts/                Microservices mode in WSL: install-deps, start, stop
+docker/, docker-compose.microservices.yml   Optional: microservices mode in Docker
 ```
 
-Each business module exposes only its `api` package to the other modules, and its tables live only in a database schema named after it. Microservices mode (one app per module, RabbitMQ, Redis and a gateway) arrives in Phase 6.
+Each business module exposes only its `api` package to the other modules, and its tables live only in a database schema named after it. The same module code runs in both modes; only configuration (Spring profiles) picks the implementations.
 
 ## Build and test
 
@@ -87,10 +98,18 @@ Requires Java 21. Docker is not needed.
 
 This runs every unit, integration and architecture test. The integration tests start the whole app over real HTTP against an embedded PostgreSQL server: real Postgres binaries, run as a child process.
 
-Tests tagged `containers` need Docker (Testcontainers), so `./mvnw verify` skips them. GitHub Actions runs everything:
+Two groups of tests are skipped by `./mvnw verify`:
+
+| Tag | Needs | Run with |
+|---|---|---|
+| `containers` | Docker (Testcontainers: PostgreSQL, RabbitMQ, Redis). GitHub Actions runs them on every push | `./mvnw verify -Pcontainers` |
+| `microservices-e2e` | The microservices stack running (see below) | `./mvnw -Pmicroservices-e2e -pl e2e -am verify` |
+
+The RabbitMQ and Redis tests in `platform/microservices` can also run without Docker, against RabbitMQ and Redis installed in WSL:
 
 ```bash
-./mvnw verify -Pcontainers   # only if Docker is available
+TABLETAP_TEST_RABBITMQ_URI="amqp://<user>:<password>@localhost:5672/<vhost>" TABLETAP_TEST_REDIS_URI=redis://localhost:6379 \
+  ./mvnw -pl platform/microservices -am verify -Dtests.excludedGroups= -Dtests.groups=containers -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ## Run locally (combined mode)
@@ -121,6 +140,52 @@ The app does not start unless a run-mode profile is active, and it says so in th
 | `EMAIL_SENDER` | no | `local` only: `console` (default) prints emails, including sign-in codes, to the log. Refused outside `local`/`test` |
 | `PORT` | no | HTTP port, default 8080 |
 | `DB_POOL_SIZE` | no | Connection pool size, default 10 |
+
+## Run locally (microservices mode)
+
+Each module runs as its own Spring Boot service with its own PostgreSQL database. Events go through RabbitMQ; cache, rate limits and live-update fan-out use Redis; Spring Cloud Gateway is the one entry point. Everything is installed natively in WSL (Ubuntu); Docker is not needed.
+
+| Service | Port | Database | Calls |
+|---|---|---|---|
+| gateway | 8080 | none | routes `/api/v1/**`, `/ws`, `/.well-known/jwks.json` |
+| identity-service | 8081 | `tabletap_identity` | catalog (table lookups) |
+| catalog-service | 8082 | `tabletap_catalog` | none |
+| ordering-service | 8083 | `tabletap_ordering` | catalog (tables, stock) |
+| realtime-service | 8084 | `tabletap_realtime` | catalog (tables) |
+| notification-service | 8085 | `tabletap_notification` | none |
+
+Only the gateway is meant to be reachable by clients. The services trust `X-Forwarded-For` from local addresses (the gateway) for per-IP limits, and serve `/internal/**` to each other with a shared token.
+
+**One-time setup** (PostgreSQL 18 from the PostgreSQL apt repository; RabbitMQ and Redis from Ubuntu's):
+
+```bash
+cp .env.microservices.example .env.microservices   # fill in every change-me
+sudo bash scripts/install-deps.sh                   # packages, database role and databases, RabbitMQ user
+```
+
+**Start and stop:**
+
+```bash
+scripts/start-microservices.sh     # builds once, starts all six services with ./mvnw in the background
+scripts/stop-microservices.sh      # graceful stop (PostgreSQL, RabbitMQ and Redis keep running)
+```
+
+Logs are in `logs/<service>.log`. In the `local` profile, emails (including diner sign-in codes) are printed to `logs/notification-service.log`. The start script checks that PostgreSQL, RabbitMQ and Redis are running and prints the command to start any that is not. Each consumer has a queue `tabletap.<consumer>` and a dead-letter queue `tabletap.<consumer>.dlq`; list them with `sudo rabbitmqctl list_queues -p <vhost> name messages consumers`. The management plugin is enabled (http://localhost:15672), but the application's RabbitMQ user is deliberately not given UI access; to use the UI, create a separate user with the `management` tag.
+
+**End-to-end check** (with the stack running): `./mvnw -Pmicroservices-e2e -pl e2e -am verify`
+
+| Environment variable (`.env.microservices`) | Meaning |
+|---|---|
+| `DB_USERNAME`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | One PostgreSQL role for the five service databases |
+| `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_VHOST`, `RABBITMQ_HOST`, `RABBITMQ_PORT` | RabbitMQ user and virtual host (created by `install-deps.sh`) |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis |
+| `INTERNAL_API_TOKEN` | Shared token for service-to-service calls, at least 32 characters (`openssl rand -base64 48`) |
+| `JWT_PRIVATE_KEY`, `OTP_HMAC_SECRET` | As in combined mode; generated per start in `local` (tokens then stop working when identity-service restarts) |
+| `FRONTEND_ORIGIN`, `FRONTEND_BASE_URL`, `EMAIL_SENDER`, `EMAIL_FROM` | As in combined mode |
+| `SERVICE_JAVA_OPTS` | JVM options per service (six run at once) |
+| `<SERVICE>_DB_URL`, `<SERVICE>_SERVICE_PORT`, `CATALOG_SERVICE_URL`, `IDENTITY_JWKS_URL`, `*_SERVICE_URL` (gateway) | Optional overrides; the defaults match the table above |
+
+**Optional, with Docker:** `docker compose -f docker-compose.microservices.yml --env-file .env.microservices up --build` runs the same stack in containers (gateway on http://localhost:8080). It is not needed for anything above, and is checked in CI only with `docker compose config`.
 
 ## API so far
 

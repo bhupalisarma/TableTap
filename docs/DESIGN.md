@@ -235,3 +235,81 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Why:** the owner asked for the 409 to carry the current split. Machine-readable details avoid a second round trip and parsing text. Every existing error body is unchanged.
 - **Tested:** the error handler returns `details` only when given; the split conflict tests read it.
 
+
+### DR-020: Catalog's API crosses services over HTTP, as a separate contract artifact (Phase 6)
+- **Choice:** the catalog interfaces other modules use (`TableDirectory`, `StockReservations` and their types) move to their own Maven artifact, `catalog-api`, together with the HTTP contract (`CatalogHttpContract`: paths and JSON shapes). In microservices mode, identity, ordering and realtime get `catalog-client`, an HTTP interface client implementing the same interfaces. The catalog service serves them on `/internal/v1/catalog/**`. In combined mode nothing changes: the client is off (`tabletap.clients.catalog.base-url` is unset) and the in-process catalog is injected.
+- **Alternative:** have those services depend on the whole catalog module; or replace the calls with events and local read models.
+- **Why:** a service then contains no catalog code it does not run, and the build proves it (the client may use only `catalog.api`; architecture test). These calls need an answer before the request can continue: is this table token valid, is there enough stock for this order. An event could not reserve stock atomically (DR-007). The same interfaces in both modes keep business code unaware of the mode.
+- **Cost:** ordering, identity and realtime now depend on catalog being up for table lookups and stock (see DR-022 for how a failure is handled). A diner request checks the table's token generation in catalog on each call (DR-011). This is one more HTTP call per diner request in microservices mode; it can be cached later if load tests show the need.
+- **Tested:** a contract test runs the HTTP client against the combined app's real catalog endpoints and checks it answers exactly like the in-process catalog, for lookups, tenant scoping, token rotation, and idempotent reserve and release. Client unit tests cover the mapping of every response.
+
+### DR-021: Services call each other with a shared service token on `/internal/**` only (Phase 6)
+- **Choice:** internal endpoints live under `/internal/**` in a separate security chain. That chain accepts only the `X-Internal-Token` header, compared by SHA-256 digest in constant time, and grants the single role `INTERNAL_SERVICE`. User JWTs are not accepted there, and the token opens nothing on the public API. The gateway never routes `/internal/**` and strips any `X-Internal-Token` a client sends. The token comes from `INTERNAL_API_TOKEN` (at least 32 characters). Unset, every internal request is refused, which is the case for the hosted combined app.
+- **Alternative:** forward the user's JWT (tenant from the token); mTLS between services; OAuth2 client-credentials tokens from identity.
+- **Why:** the calls are made on behalf of the system, not one user. The sweeper releasing abandoned stock and the STOMP handshake, for example, have no user token. mTLS and client credentials need a certificate authority or a token round trip, which is heavy for a local demo.
+- **Cost:** one secret shared by every service. A compromised service can call any internal endpoint, but internal endpoints exist only on catalog today. The least-privilege next step is one token per calling service, each allowed only its own endpoints. Tenant IDs in internal paths come from the calling service, which took them from the authenticated user's token.
+- **Tested:** no token, a wrong token and a user's JWT each get 401; the service token on a public endpoint gets 401; the gateway returns 404 for `/internal/**` and strips the header.
+
+### DR-022: Calls to catalog are bounded, retried only when safe, and fail with a retryable 503 (Phase 6)
+- **Choice:**
+  - Connect timeout 1 s and read timeout 2 s; chosen defaults, not measurements.
+  - Retry (3 attempts, exponential backoff from 100 ms) wraps a circuit breaker (count window of 20 calls, opens at 50% failures after 10 calls, open for 10 s). Only I/O errors and 5xx count as failures or are retried: a 404 is an answer, other 4xx are bugs, and calls refused by an open circuit are not retried. Every catalog operation is idempotent (reserve and release are keyed by order ID), so retries are safe.
+  - When catalog cannot answer, callers get `503 SERVICE_UNAVAILABLE` with `Retry-After: 2`.
+  - Order placement during an outage, where stock may or may not have been reserved: the idempotency key is handed back at once (`releaseForRetry`), so a retry with the same key takes it over and repeats the reservation under the same order ID. If nobody retries, the abandoned-placement sweeper (5 min) releases the stock. If the table closes while the release fails, the key stays PENDING for the sweeper.
+- **Alternative:** no retries (fail at the first error); or retries without a breaker, which piles waiting requests onto a failing catalog.
+- **Why:** a brief catalog restart should not fail orders, and a long outage should fail fast instead of tying up threads.
+- **Cost:** a request can take up to 3 × 2 s plus backoff before the breaker opens. Resilience4j is used through its core modules (circuitbreaker, retry, micrometer), configured in code. Its Spring Boot starter would only move the same settings into YAML.
+- **Tested:** the client against a stub covers retry then success, giving up with 503, timeout, the circuit opening and refusing without a call, and 4xx neither retried nor counted. Integration tests cover placement when catalog is unreachable before reserving (an immediate retry succeeds), when the response is lost after reserving (the retry reuses the reservation, stock taken once), when nobody retries (the sweeper returns the stock), and when the table closes during an outage (the key is kept for the sweeper).
+
+### DR-023: RabbitMQ: one topic exchange, a queue and a dead-letter queue per consumer, publisher confirms (Phase 6)
+- **Choice:**
+  - Events go to the durable topic exchange `tabletap.events` with routing key `<Type>.v<version>`, as persistent JSON messages whose message ID is the event ID.
+  - Each consumer (`EventHandler.consumerName()`) has its own durable queue, `tabletap.<consumer>`, dead-lettering into its own `tabletap.<consumer>.dlq`. Every consumer receives every event it subscribes to; instances of one service share its queues.
+  - The publisher waits for the broker's confirm before returning, so the outbox marks an event published only once RabbitMQ has it.
+  - A failing handler is retried in place 4 times with backoff (500 ms, doubling, at most 10 s), then the message goes to the DLQ (`RejectAndDontRequeueRecoverer`). The body is never logged, because it may contain sign-in codes. The DLQ is inspected in the management UI; there is no automatic redrive.
+  - An unreachable broker, a refused connection, a missing confirm or a nack is reported as `EventBusUnavailableException`. The outbox then waits without spending the event's attempts, so an outage of any length parks nothing. Attempts, and parking after 10, still apply to failures of one event (for example, one that cannot be serialised).
+  - Topology is a `Declarables` bean that Spring's RabbitAdmin declares on every new connection, so a service starts while the broker is down and recovers after a broker restart. Duplicate consumer names fail the start.
+- **Alternative:** a queue per event type shared by consumers (consumers would steal each other's messages); requeue on failure (a poison message loops forever); Spring's `@RabbitListener` (handlers are discovered at runtime from `EventHandler` beans, the same ones the in-memory bus uses).
+- **Why:** delivery is at least once end to end (outbox, then confirms, then ack after the handler), and every handler already ignores duplicates by event ID. A poison message must not block a queue.
+- **Cost:** while a message is being retried in place, its queue waits (up to about 20 s at the defaults). With 2 consumers per queue, events for the same table can be handled out of order, as they could already with the in-memory bus's worker pool. Handlers do not rely on order.
+- **Tested** (tagged `containers`; Testcontainers in CI, or a local broker): two consumers both receive each event once and in order; events published while a consumer is stopped wait in its queue; a failing consumer is tried 4 times, its message lands in its DLQ with the event ID, and the other consumer and later messages are unaffected. Topology naming and duplicate detection are unit-tested. Without Docker: publishing to an unreachable broker is reported as the bus being unavailable, and the outbox relays nothing during an outage of three times `maxAttempts` polls, spends no attempts, then publishes in order.
+
+### DR-024: Redis cache keys carry a per-restaurant generation; a Redis failure is a cache miss (Phase 6)
+- **Choice:** keys look like `tabletap:cache:<cache>:<restaurant>:g<generation>:<key>`, with a TTL per cache. Evicting a restaurant's entries increments its generation counter, one O(1) command; old entries are never read again and expire with their TTL. When Redis fails, reads are misses and writes are skipped. A failed eviction is logged as an error, and the TTL bounds staleness. Values are JSON, as in combined mode.
+- **Alternative:** `SCAN` and delete by prefix (slow and not atomic); Spring's `RedisCacheManager` (its `clear()` is cache-wide, not per tenant).
+- **Why:** the cache is an optimisation and must never be the reason a request fails. The menu cache is keyed by menu version (DR-006), so it never serves stale data even if an eviction is lost.
+- **Tested:** against a real Redis, entries are shared between two instances; evict and evict-tenant work and leave other tenants alone; the TTL expires entries. Against an unreachable Redis (no Docker), the cache passes through to the loader.
+
+### DR-025: Rate limits are shared across instances in Redis, and fail open (Phase 6)
+- **Choice:**
+  - The services' limits (OTP, login, call waiter and others) use Bucket4j on Redis (Lettuce, compare-and-swap), so a limit holds across every instance of a service. Bucket keys are SHA-256 hashes, so emails and IP addresses are not stored in Redis.
+  - The gateway adds a coarse per-IP limit: 300 requests a minute, a chosen default, not measured. It uses Bucket4j's asynchronous API, consistent with the brief, instead of Spring Cloud Gateway's own Redis limiter.
+  - When Redis does not answer within 1 s, the request is allowed and a warning is logged.
+- **Alternative:** fail closed (refuse requests while Redis is down).
+- **Why:** failing closed would lock every diner and owner out during a Redis outage. Brute force stays bounded meanwhile: codes lock after 5 wrong attempts and expire in 5 minutes (stored in PostgreSQL), and passwords are BCrypt hashes.
+- **Cost:** during a Redis outage, the OTP email and call-waiter limits are not enforced, so email volume could rise. Alerting on the warning is a Phase 8 item.
+- **Tested:** against a real Redis, 20 concurrent attempts through two limiter instances allow exactly the capacity (5), report a retry-after, and store no clear-text keys; the gateway returns 429 with `Retry-After` past its limit. Against an unreachable Redis, both fail open.
+
+### DR-026: Live updates fan out across realtime instances through Redis pub/sub (Phase 6)
+- **Choice:** an event reaches one realtime instance (instances share the queue), but the screen may be connected to another. Every broadcast is therefore published on the Redis channel `tabletap:realtime`, and every instance holding WebSocket connections subscribes and delivers it to its own connections. If publishing fails, the message is still delivered to the instance's own connections. If Redis is down at start, subscribing is retried in the background with backoff and the service starts anyway.
+- **Alternative:** a RabbitMQ fan-out queue per instance; or a full STOMP broker relay.
+- **Why:** pub/sub is fire-and-forget, matching what pushes already are. Messages are not replayed (DR-015); screens re-fetch over REST after every reconnect (Phase 7 notes). The brief lists Redis for WebSocket fan-out.
+- **Tested:** against a real Redis, a broadcast reaches the connections of two instances; the wire format keeps topic, type and payload. Against an unreachable Redis, delivery to the instance's own connections still works and starting does not fail.
+
+### DR-027: The gateway checks tokens but authorises nothing (Phase 6)
+- **Choice:**
+  - Spring Cloud Gateway (WebFlux) routes by path, including the WebSocket.
+  - A request carrying a bearer token must carry a valid one, verified with identity's JWKS using the same issuer, audience and 30 s clock skew as the services. Otherwise it gets 401 at the gateway.
+  - Requests without a token pass, because sign-up, login and diner codes are public; the services make every role and tenant decision.
+  - `/internal/**`, `/actuator/**` and unknown paths get 404 in the platform's error format; a service that is down gets 503 with `Retry-After`.
+  - CORS and security headers stay in the services, so responses do not carry them twice.
+  - The gateway does not use the servlet-based `common` module. Its small error writer duplicates the format, and the tests assert it.
+- **Alternative:** authorise at the gateway, which would duplicate every endpoint's role rules; or no token check at the gateway.
+- **Why:** rejecting bad tokens early costs services nothing, while one place for authorisation (the service that owns the data) keeps tenant checks next to the queries.
+- **Tested:** every route reaches its service; an unknown key, wrong issuer, wrong audience, an expired token and garbage are each refused with nothing forwarded; a valid token is forwarded unchanged; internal paths and unknown paths give 404; a down service gives 503.
+
+### DR-028: Readiness depends on PostgreSQL only; RabbitMQ and Redis outages degrade the service (Phase 6)
+- **Choice:** the RabbitMQ and Redis health contributors are disabled, so `/actuator/health/readiness` stays UP while either is down. Each service starts without them: consumers and the fan-out subscription connect when the broker or Redis comes back.
+- **Why:** taking every instance out of rotation because the broker is down would turn a delay into an outage. Events wait in the outbox (DR-008) and are relayed when the broker returns; the cache passes through; rate limits fail open; live updates stay on the local instance.
+- **Cost:** monitoring must watch broker and Redis connectivity separately; that is a Phase 8 dashboard item.
+- **Tested:** each service starts on embedded PostgreSQL with RabbitMQ and Redis pointed at a closed port, reports ready, and contains only its own module. Identity accepts a sign-up while both are down, and the event waits unpublished in the outbox.

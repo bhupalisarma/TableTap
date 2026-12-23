@@ -1,0 +1,32 @@
+# identity-service. Shared microservices settings come from tabletap-microservices.yml (platform-microservices).
+# Profiles: "microservices" plus an environment, e.g. SPRING_PROFILES_ACTIVE=microservices,local
+spring:
+  application:
+    name: identity-service
+  config:
+    import: classpath:tabletap-microservices.yml
+  datasource:
+    url: ${IDENTITY_DB_URL:jdbc:postgresql://localhost:5432/tabletap_identity}
+
+server:
+  port: ${IDENTITY_SERVICE_PORT:8081}
+
+tabletap:
+  clients:
+    catalog:
+      base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}
+  identity:
+    jwt:
+      issuer: ${JWT_ISSUER:tabletap}
+      private-key: ${JWT_PRIVATE_KEY:}       # PKCS#8 PEM; required unless dev-secrets is on
+    otp:
+      hmac-secret: ${OTP_HMAC_SECRET:}       # >= 32 characters; required unless dev-secrets is on
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+tabletap:
+  identity:
+    dev-secrets: true          # throwaway JWT key / OTP secret if none is set: tokens die with the process

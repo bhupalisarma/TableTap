@@ -19,10 +19,10 @@
             <groupId>com.tabletap</groupId>
             <artifactId>common</artifactId>
         </dependency>
-        <!-- Only catalog's api package is used (TableDirectory, StockReservations); enforced by the architecture tests. -->
+        <!-- Catalog's public API only (TableDirectory, StockReservations): the contract, never catalog's implementation. -->
         <dependency>
             <groupId>com.tabletap</groupId>
-            <artifactId>catalog</artifactId>
+            <artifactId>catalog-api</artifactId>
         </dependency>
         <!-- Annotations only, for the OpenAPI document. -->
         <dependency>

@@ -16,6 +16,15 @@ import com.tabletap.common.events.ordering.WaiterCalled;
 @TestConfiguration(proxyBeanMethods = false)
 public class TestDoubles {
 
+    /** Wraps catalog's stock reservations so tests can imitate a remote catalog failing (microservices mode). */
+    @Bean
+    @Primary
+    SwitchableStockReservations switchableStockReservations(
+            @org.springframework.beans.factory.annotation.Qualifier("stockService")
+            com.tabletap.catalog.api.StockReservations real) {
+        return new SwitchableStockReservations(real);
+    }
+
     @Bean
     @Primary
     MutableClock mutableClock() {

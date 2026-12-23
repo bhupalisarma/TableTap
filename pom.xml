@@ -21,13 +21,23 @@
     <modules>
         <module>test-support</module>
         <module>common</module>
+        <module>modules/catalog-api</module>
+        <module>modules/catalog-client</module>
         <module>modules/identity</module>
         <module>modules/catalog</module>
         <module>modules/ordering</module>
         <module>modules/realtime</module>
         <module>modules/notification</module>
         <module>platform/inmemory</module>
+        <module>platform/microservices</module>
         <module>apps/combined</module>
+        <module>apps/identity-service</module>
+        <module>apps/catalog-service</module>
+        <module>apps/ordering-service</module>
+        <module>apps/realtime-service</module>
+        <module>apps/notification-service</module>
+        <module>apps/gateway</module>
+        <module>e2e</module>
         <module>architecture-tests</module>
     </modules>
 
@@ -44,18 +54,38 @@
 
         <bucket4j.version>8.23.0</bucket4j.version>
 
-        <!-- Recorded now, added to dependencyManagement in the phase that first uses them. -->
         <zxing.version>3.6.0</zxing.version>
-        <resilience4j.version>2.4.0</resilience4j.version>        <!-- Phase 6 -->
-        <spring-cloud.version>2026.0.1</spring-cloud.version>     <!-- Phase 6 -->
+        <resilience4j.version>2.4.0</resilience4j.version>
+        <spring-cloud.version>2026.0.1</spring-cloud.version>     <!-- built on Spring Boot 4.2.1 -->
 
-        <!-- Tests tagged "containers" need Docker (Testcontainers). Skipped by default so
-             ./mvnw verify passes without Docker; CI enables them with -Pcontainers. -->
-        <tests.excludedGroups>containers</tests.excludedGroups>
+        <!-- Tests tagged "containers" need Docker (Testcontainers) or locally installed RabbitMQ/Redis; tests
+             tagged "microservices-e2e" need the whole microservices stack running. Both are skipped by default
+             so ./mvnw verify passes with only Java installed. -Pcontainers runs the first (CI); see below. -->
+        <tests.excludedGroups>containers,microservices-e2e</tests.excludedGroups>
+        <tests.groups/>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-bom</artifactId>
+                <version>${resilience4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.tabletap</groupId>
+                <artifactId>catalog-client</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <!-- Project modules -->
             <dependency>
                 <groupId>com.tabletap</groupId>
@@ -75,6 +105,11 @@
             <dependency>
                 <groupId>com.tabletap</groupId>
                 <artifactId>catalog</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tabletap</groupId>
+                <artifactId>catalog-api</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -132,6 +167,16 @@
                 <version>${bucket4j.version}</version>
             </dependency>
             <dependency>
+                <groupId>com.bucket4j</groupId>
+                <artifactId>bucket4j_jdk17-lettuce</artifactId>
+                <version>${bucket4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tabletap</groupId>
+                <artifactId>platform-microservices</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>com.tngtech.archunit</groupId>
                 <artifactId>archunit-junit5</artifactId>
                 <version>${archunit.version}</version>
@@ -147,6 +192,7 @@
                     <artifactId>maven-surefire-plugin</artifactId>
                     <configuration>
                         <excludedGroups>${tests.excludedGroups}</excludedGroups>
+                        <groups>${tests.groups}</groups>
                     </configuration>
                 </plugin>
             </plugins>
@@ -182,7 +228,17 @@
         <profile>
             <id>containers</id>
             <properties>
+                <tests.excludedGroups>microservices-e2e</tests.excludedGroups>
+            </properties>
+        </profile>
+        <!-- Only the end-to-end flow through the gateway, against a running stack
+             (scripts/start-microservices.sh):  ./mvnw -Pmicroservices-e2e -pl e2e -am verify -->
+        <profile>
+            <id>microservices-e2e</id>
+            <properties>
                 <tests.excludedGroups/>
+                <tests.groups>microservices-e2e</tests.groups>
+                <surefire.failIfNoSpecifiedTests>false</surefire.failIfNoSpecifiedTests>
             </properties>
         </profile>
     </profiles>

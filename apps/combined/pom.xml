@@ -62,6 +62,12 @@
             <artifactId>test-support</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- The HTTP client of catalog's API, tested against this app's own internal endpoints. -->
+        <dependency>
+            <groupId>com.tabletap</groupId>
+            <artifactId>catalog-client</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -93,6 +99,18 @@
     <build>
         <finalName>tabletap</finalName>
         <plugins>
+            <!-- The HTTP and STOMP test clients are reused by the microservices end-to-end test (e2e module). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

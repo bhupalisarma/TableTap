@@ -19,6 +19,10 @@
             <groupId>com.tabletap</groupId>
             <artifactId>common</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.tabletap</groupId>
+            <artifactId>catalog-api</artifactId>
+        </dependency>
         <!-- QR code encoding. Only the core module: PNG output uses the JDK's ImageIO. -->
         <dependency>
             <groupId>com.google.zxing</groupId>
