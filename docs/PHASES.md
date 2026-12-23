@@ -26,6 +26,11 @@ Confirmations requested in the review:
   - **Subscription readiness:** the fixed 300 ms "let the subscription settle" sleeps in the realtime tests are replaced by waiting until the broker's subscription registry holds the subscription.
   - **Other negative checks** ("this table hears nothing") now first wait for a positive signal on another connection, then use Awaitility's `during`.
 
+**Follow-up (approved with DR-019):** the three remaining fixed sleeps in earlier phases' tests are gone, and the test tree now has no `Thread.sleep`:
+- the OTP resend cooldown test moves the controlled clock past the cooldown;
+- the duplicate-email and the reject/cancel-release tests use Awaitility's `during`;
+- the expired-code test calls the email consumer directly, so it has decided before the assertion.
+
 **Error format addition:** `ApiError` gains an optional `details` field, omitted from the JSON unless set. It is used only for `SPLIT_CHANGED`; every other error is unchanged (`error`, `message`, `traceId`).
 
 ## Notes for Phase 7 (frontend)

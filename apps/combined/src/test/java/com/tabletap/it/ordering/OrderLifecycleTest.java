@@ -154,8 +154,8 @@ class OrderLifecycleTest extends ApiTestBase {
         Concurrently.run(2, () -> List.of(moveOrder(kitchen, id, "REJECTED"), moveOrder(waiter, id, "CANCELLED")));
 
         await().atMost(Duration.ofSeconds(5)).until(() -> stock() == 10);
-        Thread.sleep(300);
-        assertThat(stock()).as("released once, not twice").isEqualTo(10);
+        // a second release would push it above 10: it must hold at 10
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).until(() -> stock() == 10);
     }
 
     @Test

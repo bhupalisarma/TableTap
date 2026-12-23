@@ -2,6 +2,7 @@ package com.tabletap.it.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +13,9 @@ import com.tabletap.it.support.ApiTestBase;
 import com.tabletap.it.support.TestApi;
 
 class DinerSignInTest extends ApiTestBase {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.tabletap.it.support.MutableClock clock;
 
     private Staff owner;
 
@@ -97,7 +101,7 @@ class DinerSignInTest extends ApiTestBase {
     }
 
     @Test
-    void resendIsBlockedDuringTheCooldownAndANewCodeReplacesTheOld() throws InterruptedException {
+    void resendIsBlockedDuringTheCooldownAndANewCodeReplacesTheOld() {
         String tableToken = table("T3");
         String email = uniqueEmail("diner");
         Map<String, String> request = Map.of("tableToken", tableToken, "email", email);
@@ -109,18 +113,22 @@ class DinerSignInTest extends ApiTestBase {
         assertThat(tooSoon.error()).isEqualTo("OTP_COOLDOWN");
         assertThat(tooSoon.headers().firstValue("Retry-After")).isPresent();
 
-        // Wait out the cooldown (2 s in the test profile) without polling: each request also counts
-        // against the per-email limit.
-        Thread.sleep(2_100);
-        assertThat(api.post("/api/v1/diner/otp", request, null).status()).isEqualTo(202);
-        String newCode = emails.awaitOtpCode(email, 2);
+        // Move past the cooldown (2 s in the test profile) instead of waiting for it.
+        clock.advance(Duration.ofSeconds(3));
+        try {
+            assertThat(api.post("/api/v1/diner/otp", request, null).status()).isEqualTo(202);
+            String newCode = emails.awaitOtpCode(email, 2);
 
-        if (!oldCode.equals(newCode)) {
+            if (!oldCode.equals(newCode)) {
+                assertThat(api.post("/api/v1/diner/otp/verify",
+                        Map.of("tableToken", tableToken, "email", email, "code", oldCode), null).error())
+                        .isEqualTo("OTP_INVALID");
+            }
             assertThat(api.post("/api/v1/diner/otp/verify",
-                    Map.of("tableToken", tableToken, "email", email, "code", oldCode), null).error()).isEqualTo("OTP_INVALID");
+                    Map.of("tableToken", tableToken, "email", email, "code", newCode), null).status()).isEqualTo(200);
+        } finally {
+            clock.reset();
         }
-        assertThat(api.post("/api/v1/diner/otp/verify",
-                Map.of("tableToken", tableToken, "email", email, "code", newCode), null).status()).isEqualTo(200);
     }
 
     @Test
