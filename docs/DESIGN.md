@@ -377,3 +377,44 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - Emails are unique across all restaurants, and the invite check covers only the owner's own restaurant. An email that belongs to staff of another restaurant still fails only when the invitation is accepted (`EMAIL_TAKEN`). Refusing it at invite time would tell one restaurant which emails have accounts at others. Kept that way deliberately.
   - Deactivation does not revoke an access token already issued; it expires on its own (the access-token lifetime, 15 minutes by default). This is unchanged by this phase. `/staff/me` already refuses deactivated accounts, and reactivation issues no token.
 - **Tested:** owner-only (kitchen and waiter 403); tenant isolation with the same not-found error as deactivate; the owner account refused; already active refused, including a second reactivation; a deactivated member cannot sign in and, once reactivated, signs in with the old password; old refresh tokens still fail while a fresh sign-in's work; inviting a deactivated member's email (any letter case) refused with no invitation stored and no email sent; the staff list shows both states.
+
+### DR-032: Refused orders name the items, and the replay does too (Phase 6.7)
+- **Choice:** `INSUFFICIENT_STOCK` and `ITEMS_UNAVAILABLE` carry `details.itemIds`, the items catalog refused. The IDs are stored with the refusal on the idempotency key (`error_item_ids`, a `uuid[]` column), so a retry with the same key rebuilds the identical body.
+- **Alternative:** re-ask catalog on a replay. That could give a different answer from the first one (stock may have been added since), which breaks "same key, same answer".
+- **Why:** the diner's screen can mark the exact lines to change instead of asking them to guess.
+- **Cost:** a nullable column. Refusals stored before it existed replay without details.
+- **Privacy:** only IDs the diner sent in the order are returned, so nothing about another restaurant's menu is revealed (an unknown or foreign item ID is simply echoed).
+
+### DR-033: Diner connections are re-checked on delivery and closed on revocation (Phase 6.7)
+- **Choice:**
+  - Every message to a diner connection is checked against realtime's local copy of the table's token generation (`realtime.table_token_generations`). A revoked connection gets a STOMP `ERROR` frame (`TABLE_ACCESS_REVOKED`), which closes it, instead of the message.
+  - When realtime processes `TableTokenRotated`, after its update commits, it broadcasts an internal message through the existing `RealtimeBroadcaster`. Every instance receives it (in-memory in combined mode, Redis pub/sub in microservices mode), closes its own revoked diner connections, and never sends it to clients.
+  - Staff connections are neither checked nor closed.
+- **Alternative:**
+  - Close only on the event, with no delivery check. A message could slip through between the event and the close, or reach an instance that missed the broadcast.
+  - Keep generations in memory on each instance. Each instance would need its own copy kept in step, and a restarted instance would start empty; the database copy is already shared by realtime's instances.
+- **Why:** the check at delivery makes the guarantee (nothing delivered after the event is processed). The close on the event makes it prompt, without waiting for the next message.
+- **Cost:** one primary-key lookup per message per diner connection. Diner connections are few per table, and the menu topic is quiet. A per-instance cache is the upgrade if load tests show a need (Phase 8).
+- **Tested:** see the Phase 6.7 log (rotation, removal, the delivery check alone, re-sign-in, staff unaffected, and the end-to-end close through Redis).
+
+### DR-034: Removing a table with an open session is refused, from a local copy (Phase 6.7)
+- **Choice:**
+  - Ordering publishes `TableSessionOpened` (when a join creates the session) and `TableSessionClosed` (paid, or closed with nothing to pay) through its outbox.
+  - Catalog keeps a copy (`catalog.open_table_sessions`) and refuses `DELETE /tables/{id}` with `409 TABLE_HAS_OPEN_SESSION` while the table has an open session.
+  - The removal and the event handlers lock the table's row, so within catalog they run one at a time. A close is never undone: an "opened" arriving after its "closed" changes nothing.
+  - Ordering's migration V7 announces sessions already open at upgrade, so the copy starts complete.
+- **Alternative:** a synchronous call from catalog to ordering at removal. It would make catalog depend on ordering, which already depends on catalog: a cycle, and removal would fail while ordering is down.
+- **The race, and how it is handled:**
+  - Joining reads the table from catalog synchronously, and catalog returns active tables only. Once a removal commits, no new session can open.
+  - The window is the other way round: a session opens, and the owner removes the table before `TableSessionOpened` reaches catalog. That is normally milliseconds (the outbox relay, then the broker).
+  - Then the removal succeeds. `TableTokenRotated(TABLE_REMOVED)` revokes the diners, as for any removal (DR-029, DR-033), and staff can still see the session and settle its bill or close it. Nothing is lost. A test reproduces this case.
+  - Closing the window fully would need catalog to take part in opening sessions (a synchronous write on every first join, plus repair if ordering fails after it). Not worth it for a short, recoverable window.
+- **Cost:** two more events. Removal is refused for a moment after a session closes, until `TableSessionClosed` arrives (the safe direction).
+- **Tested:** see the Phase 6.7 log.
+
+### DR-035: Split changes are pushed to the table (Phase 6.7)
+- **Choice:** a successful split change writes `BillSplitChanged` to ordering's outbox in the same transaction. It carries the bill, session and table IDs, the new `splitVersion`, and the split as the bill endpoint shows it: mode, ways, total, shares, and who shares each line. Realtime pushes it to the table topic as `BILL_SPLIT_CHANGED`. The consumer records processed event IDs, like the others.
+- **Alternative:** push only "the split changed" and let every screen fetch the bill. Simpler, but it is a burst of requests at every change, and screens show the old split until their fetch returns.
+- **Why:** everyone at the table sees the new split at once, and the version tells a client whether its own pending change is stale.
+- **Cost:** the per-viewer `me` flags cannot be in a shared message. Clients find their own share by their diner ID, which the bill endpoint gives them. A stale write is refused before anything is written, so it publishes nothing.
+- **Tested:** see the Phase 6.7 log.

@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +16,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.tabletap.catalog.api.TableDirectory;
 import com.tabletap.catalog.api.TableRef;
+import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.ordering.TableSessionClosed;
+import com.tabletap.common.events.ordering.TableSessionOpened;
+import com.tabletap.common.persistence.outbox.ModuleOutbox;
 import com.tabletap.common.security.AuthenticatedUser;
 import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.ordering.internal.OrderingErrors;
@@ -35,17 +40,19 @@ public class TableSessions {
     private final TableTokenGenerations generations;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final ModuleOutbox outbox;
     private final Clock clock;
 
     TableSessions(TableSessionRepository sessions, SessionDinerRepository diners, TableDirectory tables,
             TableTokenGenerations generations, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
-            Clock clock) {
+            @Qualifier("orderingOutbox") ModuleOutbox orderingOutbox, Clock clock) {
         this.sessions = sessions;
         this.diners = diners;
         this.tables = tables;
         this.generations = generations;
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.outbox = orderingOutbox;
         this.clock = clock;
     }
 
@@ -63,11 +70,17 @@ public class TableSessions {
             Instant now = clock.instant();
             // The partial unique index allows one open session per table: concurrent first joins race on
             // the insert and every loser reads the winner's session.
-            jdbc.update("""
+            UUID newSession = UUID.randomUUID();
+            int opened = jdbc.update("""
                     insert into ordering.table_sessions (id, restaurant_id, table_id, table_label, status, opened_at)
                     values (?, ?, ?, ?, 'OPEN', ?)
                     on conflict (table_id) where status = 'OPEN' do nothing""",
-                    UUID.randomUUID(), table.restaurantId().value(), table.tableId(), table.label(), Timestamp.from(now));
+                    newSession, table.restaurantId().value(), table.tableId(), table.label(), Timestamp.from(now));
+            if (opened == 1) {
+                // Catalog keeps a copy, to refuse removing a table that has an open session.
+                outbox.append(EventEnvelope.of(table.restaurantId(), new TableSessionOpened(newSession, table.tableId()),
+                        clock));
+            }
             UUID sessionId = jdbc.queryForObject(
                     "select id from ordering.table_sessions where table_id = ? and restaurant_id = ? and status = 'OPEN'",
                     UUID.class, table.tableId(), table.restaurantId().value());
@@ -132,6 +145,7 @@ public class TableSessions {
         }
         session.close(staff, clock.instant());
         cancelOpenWaiterCalls(sessionId);
+        announceClosed(session);
         return session;
     }
 
@@ -146,6 +160,13 @@ public class TableSessions {
     public void closeAfterPayment(AuthenticatedUser staff, TableSession lockedSession) {
         lockedSession.close(staff, clock.instant());
         cancelOpenWaiterCalls(lockedSession.id());
+        announceClosed(lockedSession);
+    }
+
+    /** In the closing transaction (outbox): catalog then allows the table to be removed. */
+    private void announceClosed(TableSession session) {
+        outbox.append(EventEnvelope.of(session.restaurantId(), new TableSessionClosed(session.id(), session.tableId()),
+                clock));
     }
 
     /** A closed table needs no waiter: its unanswered calls are withdrawn (no event; screens drop them). */

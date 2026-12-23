@@ -26,13 +26,15 @@ public class TableService {
     private final DiningTableRepository tables;
     private final RestaurantService restaurants;
     private final ModuleOutbox outbox;
+    private final OpenTableSessions openSessions;
     private final Clock clock;
 
     TableService(DiningTableRepository tables, RestaurantService restaurants,
-            @Qualifier("catalogOutbox") ModuleOutbox catalogOutbox, Clock clock) {
+            @Qualifier("catalogOutbox") ModuleOutbox catalogOutbox, OpenTableSessions openSessions, Clock clock) {
         this.tables = tables;
         this.restaurants = restaurants;
         this.outbox = catalogOutbox;
+        this.openSessions = openSessions;
         this.clock = clock;
     }
 
@@ -83,9 +85,17 @@ public class TableService {
         return table;
     }
 
+    /**
+     * Removes a table, unless it has an open session (409 TABLE_HAS_OPEN_SESSION): the owner settles the bill
+     * first. Checked against catalog's copy kept from ordering's session events, under the table's row lock.
+     */
     @Transactional
     public void remove(RestaurantId restaurantId, UUID tableId) {
-        DiningTable table = find(restaurantId, tableId);
+        DiningTable table = tables.findActiveForUpdate(tableId, restaurantId.value())
+                .orElseThrow(CatalogErrors::tableNotFound);
+        if (openSessions.hasOpenSession(restaurantId, tableId)) {
+            throw CatalogErrors.tableHasOpenSession();
+        }
         table.deactivate();
         announce(restaurantId, table, TableTokenRotated.Reason.TABLE_REMOVED);
     }

@@ -1,6 +1,43 @@
 # Phase log
 
-## Phase 6.6: Staff reactivation (awaiting approval)
+## Phase 6.7: Four backend changes from the design review (awaiting approval)
+
+Requested by the owner after the design review, done in the order given. Each change stays inside its module, plus the shared event types.
+
+### A. Orders refused for stock or availability name the items (DR-032)
+- `409 INSUFFICIENT_STOCK` and `409 ITEMS_UNAVAILABLE` now carry `details.itemIds`: exactly the items catalog refused, which ordering used to drop.
+- The IDs are stored with the refusal on the idempotency key (ordering migration V6, a nullable column), so a retry with the same key gets the same body, details included.
+- Tests: only the item that ran short is named, and both when both ran short; switched-off and unknown items are named but available ones are not; the replay body equals the first, apart from the trace ID.
+
+### B. Diners cut off by a QR rotation or table removal stop receiving live updates (DR-033)
+- Realtime now checks every message to a diner connection against its local copy of the table's token generation, and closes a revoked one with a STOMP `ERROR` frame (`TABLE_ACCESS_REVOKED`) instead of delivering.
+- When realtime processes `TableTokenRotated`, it closes the revoked diner connections at once, on every instance: an internal message goes through the existing broadcaster (the Redis fan-out in microservices mode) and is never sent to clients. Staff connections are not checked or touched.
+- Tests: a diner subscribed before a rotation is closed when the event is processed, before any message, and gets nothing afterwards, table or menu; the same for a removal, with a late push; the delivery-time check alone (local copy changed, no close yet) also stops the message and closes the connection; the server drops the diner's subscriptions; a diner who signs in again with the new QR receives normally; staff keep receiving. The end-to-end test checks the close through the Redis fan-out.
+
+### C. A table with an open session cannot be removed (DR-034)
+- `DELETE /api/v1/tables/{id}` returns `409 TABLE_HAS_OPEN_SESSION` while the table has an open session. QR rotation stays allowed.
+- Ordering publishes new `TableSessionOpened` and `TableSessionClosed` events (outbox). Catalog keeps a local copy (catalog migration V4) and checks it under the table's row lock. Catalog does not read ordering's data.
+- Ordering migration V7 announces sessions that were already open at upgrade, through ordering's own outbox, so the copy starts complete. Its first version gave every session the same event ID (a volatile function in an uncorrelated subquery runs once); the test with two open sessions caught it before commit.
+- The race is recorded in DR-034. A session that opens while its event is on its way does not block removal. Its diners then lose access, as on any removal, and staff can still settle its bill. A test reproduces that case.
+- Tests: removal refused with an open session, and allowed after the bill is paid or staff close an empty session; rotation allowed; another restaurant's owner gets 404, not 409, and the session state is not revealed; events applied once, and a late "opened" never undoes a close; the migration announces existing sessions with distinct event IDs. The end-to-end test checks both the refusal and the later removal across services.
+
+### D. Split changes are pushed live (DR-035)
+- A split change writes `BillSplitChanged` to the outbox in the same transaction, with the bill, session and table IDs, the new version, and the split as the bill endpoint shows it (mode, ways, total, shares, who shares each line). The per-viewer `me` flags are left out; a client finds its share by its diner ID.
+- Realtime pushes it to the table topic as `BILL_SPLIT_CHANGED`. The consumer is idempotent like the others.
+- Tests: another diner and a waiter at the table receive it, with the same shares the bill endpoint returned; a diner at another table does not; a stale write still returns `409 SPLIT_CHANGED`, writes no event and pushes nothing; a redelivered event is pushed once. The end-to-end test checks the push through RabbitMQ.
+
+### Verification
+- `./mvnw clean verify`: 442 tests (up from 425), all passing with no Docker, RabbitMQ or Redis.
+- The container-tagged tests, run against the RabbitMQ and Redis installed in WSL: RabbitMQ event bus 3, Redis 5, gateway rate limit 1; all pass. `RealPostgresContainerTest` needs Docker and runs in GitHub Actions only, as before.
+- The end-to-end test on the microservices stack passes, with the new steps.
+
+### Housekeeping
+- The local microservices ordering database had V7 applied in its first form (it announced nothing; no sessions were open). After the fix, its stored Flyway checksum was updated from the old file's value (checked first) to the new one, as for the approved Phase 6 repair. No data changed.
+
+### Deviations from the brief
+- None. The two new events (`TableSessionOpened`, `TableSessionClosed`) and `BillSplitChanged` join the event list.
+
+## Phase 6.6: Staff reactivation (approved 2026-12-23)
 
 Requested by the owner after Phase 6.5. Before it, the owner could deactivate staff, but nothing turned them back on, and re-inviting the same email failed only when the link was accepted (`EMAIL_TAKEN`, because emails are unique across all restaurants).
 

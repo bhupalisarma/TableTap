@@ -1,6 +1,5 @@
 package com.tabletap.realtime.internal;
 
-import java.time.Clock;
 import java.util.List;
 
 import org.springframework.context.annotation.Bean;
@@ -9,7 +8,6 @@ import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -32,9 +30,9 @@ class WebSocketConfiguration implements WebSocketMessageBrokerConfigurer {
     private final TabletapProperties properties;
     private final StompSecurity security;
 
-    WebSocketConfiguration(TabletapProperties properties, JwtDecoder jwtDecoder, TableTokenGenerations generations, Clock clock) {
+    WebSocketConfiguration(TabletapProperties properties, StompSecurity security) {
         this.properties = properties;
-        this.security = new StompSecurity(jwtDecoder, generations, clock);
+        this.security = security;
     }
 
     @Bean

@@ -1,8 +1,10 @@
 package com.tabletap.it.ordering;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -152,10 +154,14 @@ class TableSessionTest extends ApiTestBase {
     @Test
     void removingTheTableRevokesItsDiners() {
         String diner = seatDiner(table);
-
-        api.delete("/api/v1/tables/" + table.id(), owner.accessToken());
+        String sessionId = api.get("/api/v1/diner/session", diner).body().get("session").get("id").asString();
+        // A table with an open session cannot be removed (DR-034): the session is closed first.
+        api.post("/api/v1/table-sessions/" + sessionId + "/close", Map.of(), owner.accessToken());
+        await().atMost(Duration.ofSeconds(10)).until(() -> api.delete("/api/v1/tables/" + table.id(),
+                owner.accessToken()).status() == 204);
         awaitTableChangeProcessed(table.id(), 1, true);
 
+        assertThat(api.get("/api/v1/diner/session", diner).error()).isEqualTo("TABLE_ACCESS_REVOKED");
         assertThat(placeOrder(diner, newKey(), List.of(line(dal, 1))).error()).isEqualTo("TABLE_ACCESS_REVOKED");
     }
 

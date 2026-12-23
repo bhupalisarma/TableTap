@@ -14,7 +14,11 @@ import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventHandler;
 import com.tabletap.common.events.catalog.TableTokenRotated;
 import com.tabletap.common.persistence.ProcessedEvents;
+import com.tabletap.common.realtime.RealtimeBroadcaster;
+import com.tabletap.common.realtime.RealtimeMessage;
+import com.tabletap.common.realtime.RealtimeTopic;
 import com.tabletap.common.security.AuthenticatedUser;
+import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.realtime.RealtimeModule;
 
 /**
@@ -33,11 +37,13 @@ class TableTokenGenerations implements EventHandler<TableTokenRotated> {
 
     private final JdbcTemplate jdbc;
     private final ProcessedEvents processed;
+    private final RealtimeBroadcaster broadcaster;
     private final Clock clock;
 
-    TableTokenGenerations(JdbcTemplate jdbc, ProcessedEvents processed, Clock clock) {
+    TableTokenGenerations(JdbcTemplate jdbc, ProcessedEvents processed, RealtimeBroadcaster broadcaster, Clock clock) {
         this.jdbc = jdbc;
         this.processed = processed;
+        this.broadcaster = broadcaster;
         this.clock = clock;
     }
 
@@ -65,6 +71,10 @@ class TableTokenGenerations implements EventHandler<TableTokenRotated> {
                 change.tableId(), event.restaurantId(), change.tokenGeneration(),
                 change.reason() == TableTokenRotated.Reason.TABLE_REMOVED, Timestamp.from(clock.instant())));
         log.info("Table {} token generation now {} ({})", change.tableId(), change.tokenGeneration(), change.reason());
+        // After the commit above, so every instance's check sees the new generation. Also on a redelivery:
+        // closing is driven by the stored generation, so repeating it closes nothing twice.
+        broadcaster.broadcast(new RealtimeMessage(RealtimeTopic.table(RestaurantId.of(event.restaurantId()),
+                change.tableId()), TableAccessRevoked.TYPE, new TableAccessRevoked(change.tableId())));
     }
 
     /** False if the diner's table was removed, or its token rotated past the diner's generation. */

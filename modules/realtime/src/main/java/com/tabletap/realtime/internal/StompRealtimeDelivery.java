@@ -20,14 +20,22 @@ class StompRealtimeDelivery implements LocalRealtimeDelivery {
 
     private final SimpMessagingTemplate template;
     private final JsonMapper json;
+    private final StompSecurity security;
 
-    StompRealtimeDelivery(SimpMessagingTemplate template, JsonMapper json) {
+    StompRealtimeDelivery(SimpMessagingTemplate template, JsonMapper json, StompSecurity security) {
         this.template = template;
         this.json = json;
+        this.security = security;
     }
 
     @Override
     public void deliver(RealtimeMessage message) {
+        if (TableAccessRevoked.TYPE.equals(message.type())) {
+            // Internal: reaches every instance through the broadcaster, and is never sent to clients.
+            TableAccessRevoked revoked = json.convertValue(message.payload(), TableAccessRevoked.class);
+            security.closeRevokedDiners(message.topic().restaurantId().value(), revoked.tableId());
+            return;
+        }
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
         headers.setContentType(MimeTypeUtils.APPLICATION_JSON);
         headers.setLeaveMutable(true);

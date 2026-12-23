@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phase 6.5 (CSV menu import and demo data) is approved, and Phase 6.6 (staff reactivation) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data) and 6.6 (staff reactivation) are approved, and Phase 6.7 (four backend changes from the design review) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -225,9 +225,9 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 | `POST /api/v1/diner/otp`, `/verify` | public | Diner email code for a table; returns a diner token (3 h) |
 | `GET /api/v1/restaurant` | staff | The caller's restaurant. Answers `409 RESTAURANT_NOT_READY` for a moment after sign-up; retry |
 | `PUT /api/v1/restaurant` | owner | Rename |
-| `POST /api/v1/tables`, `PUT`, `DELETE /api/v1/tables/{id}` | owner | Add, relabel, remove tables |
+| `POST /api/v1/tables`, `PUT`, `DELETE /api/v1/tables/{id}` | owner | Add, relabel, remove tables. A table with an open session cannot be removed: `409 TABLE_HAS_OPEN_SESSION` (settle the bill, or close the session, first) |
 | `GET /api/v1/tables`, `/{id}` | staff | Tables (paginated); QR tokens are shown to owners only |
-| `POST /api/v1/tables/{id}/rotate-token` | owner | New QR token; old printed codes stop working |
+| `POST /api/v1/tables/{id}/rotate-token` | owner | New QR token; old printed codes stop working, and diners who signed in with them lose access, including their live connection. Allowed with an open session |
 | `GET /api/v1/tables/{id}/qr.png?size=512` | owner | Printable QR code (128–1024 px) |
 | `GET /api/v1/public/tables/{token}` | public | Restaurant name and table label for the QR landing page (rate-limited per IP) |
 | `GET /api/v1/menu` | staff, diner | The menu as diners see it, cached; items marked orderable or not, no stock counts |
@@ -239,7 +239,7 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 | `POST /api/v1/menu/import` | owner | Import a CSV menu file: all of it in one transaction, or nothing (see "Menu import" below) |
 | `POST /api/v1/diner/session` | diner | Join the table's open session (opens one if needed); repeatable |
 | `GET /api/v1/diner/session` | diner | The diner's session and all of its orders |
-| `POST /api/v1/diner/orders` | diner | Place the cart. Requires `Idempotency-Key` (8–100 of `A-Z a-z 0-9 - _`); a retry returns the original order |
+| `POST /api/v1/diner/orders` | diner | Place the cart. Requires `Idempotency-Key` (8–100 of `A-Z a-z 0-9 - _`); a retry returns the original order, or the same error. `409 INSUFFICIENT_STOCK` and `409 ITEMS_UNAVAILABLE` name the items in `details.itemIds` |
 | `POST /api/v1/diner/orders/{id}/cancel` | diner | Cancel your own order before preparation starts |
 | `GET /api/v1/orders?status=…&sessionId=…`, `GET /api/v1/orders/{id}` | staff | Orders (oldest first, paginated); detail with status history |
 | `POST /api/v1/orders/{id}/status` | staff | Next state: kitchen ACCEPTED/PREPARING/READY/REJECTED, waiter SERVED/CANCELLED, owner any |
@@ -252,7 +252,7 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 
 | `GET /api/v1/diner/bill` | diner | The table's bill: lines, total, orders in progress, split and shares (your share has `me: true`) |
 | `POST /api/v1/diner/bill/request` | diner | Ask for the bill (the waiters are alerted once) |
-| `PUT /api/v1/diner/bill/split` | diner | `{"mode":"NONE","version":0}`, `{"mode":"EQUAL","ways":3,"version":0}` or `{"mode":"BY_ITEMS","version":0,"sharedBy":[{"orderItemId":12,"dinerIds":["…","…"]}]}`. `version` is the bill's `splitVersion` as last seen; if someone changed the split meanwhile: `409 SPLIT_CHANGED` with the current split in `details` |
+| `PUT /api/v1/diner/bill/split` | diner | `{"mode":"NONE","version":0}`, `{"mode":"EQUAL","ways":3,"version":0}` or `{"mode":"BY_ITEMS","version":0,"sharedBy":[{"orderItemId":12,"dinerIds":["…","…"]}]}`. `version` is the bill's `splitVersion` as last seen; if someone changed the split meanwhile: `409 SPLIT_CHANGED` with the current split in `details`. A change is pushed to the table topic as `BILL_SPLIT_CHANGED` |
 | `GET /api/v1/bills?status=OPEN&requested=true` | waiter, owner | Bills, oldest first |
 | `GET /api/v1/table-sessions/{id}/bill`, `PUT …/bill/split` | waiter, owner | See a table's bill; set its split |
 | `POST /api/v1/table-sessions/{id}/bill/paid` | waiter, owner | Record payment at the counter (no payment integration). Orders still with the kitchen block it; READY orders too, unless the body is `{"serveReadyOrders": true}`, which marks them served in the same action. Closes the session; safe to repeat |
@@ -294,7 +294,7 @@ const client = new Client({ brokerURL: "wss://<api>/ws", connectHeaders: { Autho
 |---|---|---|
 | `/topic/restaurants/{restaurantId}/kitchen` | kitchen, owner | `ORDER_PLACED`, `ORDER_STATUS_CHANGED` |
 | `/topic/restaurants/{restaurantId}/waiters` | waiter, owner | the above, plus `WAITER_CALLED`, `WAITER_CALL_ACKNOWLEDGED`, `BILL_REQUESTED`, `BILL_PAID` |
-| `/topic/restaurants/{restaurantId}/tables/{tableId}` | that table's diners, waiter, owner | the table's order, waiter-call and bill messages |
+| `/topic/restaurants/{restaurantId}/tables/{tableId}` | that table's diners, waiter, owner | the table's order, waiter-call and bill messages, including `BILL_SPLIT_CHANGED` (the new split: `splitVersion`, `splitMode`, `splitWays`, `totalPaise`, `shares`, `sharedBy`; find your own share by your diner ID) |
 | `/topic/restaurants/{restaurantId}/menu` | anyone at the restaurant | `ITEM_AVAILABILITY_CHANGED` |
 
-Each message is `{ "type", "eventId", "occurredAt", "data" }`. Delivery is at least once, so ignore an `eventId` you have already seen. Messages are not replayed: after reconnecting, reload state over REST. Messages stop when the token expires, so reconnect with a refreshed token. A refused CONNECT or SUBSCRIBE closes the connection with a STOMP `ERROR` frame. Clients cannot send messages.
+Each message is `{ "type", "eventId", "occurredAt", "data" }`. Delivery is at least once, so ignore an `eventId` you have already seen. Messages are not replayed: after reconnecting, reload state over REST. Messages stop when the token expires, so reconnect with a refreshed token. A refused CONNECT or SUBSCRIBE closes the connection with a STOMP `ERROR` frame. A diner connection is also closed, with an `ERROR` frame whose message starts with `TABLE_ACCESS_REVOKED`, when the table's QR code is rotated or the table is removed: scan the code again. Clients cannot send messages.

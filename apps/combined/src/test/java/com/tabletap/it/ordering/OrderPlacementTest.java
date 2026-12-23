@@ -176,6 +176,78 @@ class OrderPlacementTest extends ApiTestBase {
     }
 
     @Test
+    void insufficientStockNamesExactlyTheItemsThatRanShort() {
+        String diner = seatDiner(table);
+        UUID kheer = createItem(owner, category, "Kheer", 9_000, 1);
+        api.put("/api/v1/menu/items/" + biryani + "/stock", Map.of("stock", 2), owner.accessToken());
+
+        TestApi.Response oneShort = placeOrder(diner, newKey(), List.of(line(dal, 1), line(biryani, 2), line(kheer, 3)));
+        assertThat(oneShort.status()).isEqualTo(409);
+        assertThat(oneShort.error()).isEqualTo("INSUFFICIENT_STOCK");
+        assertThat(itemIds(oneShort)).as("only the item that ran short").containsExactly(kheer);
+
+        TestApi.Response bothShort = placeOrder(diner, newKey(), List.of(line(biryani, 3), line(kheer, 2)));
+        assertThat(itemIds(bothShort)).containsExactlyInAnyOrder(biryani, kheer);
+        assertThat(stock(biryani)).as("nothing reserved").isEqualTo(2);
+    }
+
+    @Test
+    void unavailableItemsAreNamed() {
+        String diner = seatDiner(table);
+        api.put("/api/v1/menu/items/" + dal + "/availability", Map.of("available", false), owner.accessToken());
+        UUID unknown = UUID.randomUUID();
+
+        TestApi.Response refused = placeOrder(diner, newKey(), List.of(line(biryani, 1), line(dal, 1), line(unknown, 1)));
+
+        assertThat(refused.status()).isEqualTo(409);
+        assertThat(refused.error()).isEqualTo("ITEMS_UNAVAILABLE");
+        assertThat(itemIds(refused)).as("the switched-off and the unknown item, not the available one")
+                .containsExactlyInAnyOrder(dal, unknown);
+    }
+
+    @Test
+    void aRetryWithTheSameKeyReturnsTheSameBodyItemIdsIncluded() {
+        String diner = seatDiner(table);
+        api.put("/api/v1/menu/items/" + biryani + "/stock", Map.of("stock", 1), owner.accessToken());
+        api.put("/api/v1/menu/items/" + dal + "/availability", Map.of("available", false), owner.accessToken());
+        String shortKey = newKey();
+        String unavailableKey = newKey();
+
+        TestApi.Response first = placeOrder(diner, shortKey, List.of(line(biryani, 2)));
+        TestApi.Response firstUnavailable = placeOrder(diner, unavailableKey, List.of(line(dal, 1)));
+        api.put("/api/v1/menu/items/" + biryani + "/stock", Map.of("stock", 50), owner.accessToken());
+        api.put("/api/v1/menu/items/" + dal + "/availability", Map.of("available", true), owner.accessToken());
+        TestApi.Response replay = placeOrder(diner, shortKey, List.of(line(biryani, 2)));
+        TestApi.Response replayUnavailable = placeOrder(diner, unavailableKey, List.of(line(dal, 1)));
+
+        for (TestApi.Response[] pair : List.of(new TestApi.Response[] {first, replay},
+                new TestApi.Response[] {firstUnavailable, replayUnavailable})) {
+            assertThat(pair[1].status()).isEqualTo(409);
+            assertThat(withoutTraceId(pair[1])).as("same body apart from the trace ID")
+                    .isEqualTo(withoutTraceId(pair[0]));
+            assertThat(pair[1].body().get("details").get("itemIds")).hasSize(1);
+        }
+        assertThat(itemIds(replay)).containsExactly(biryani);
+        assertThat(itemIds(replayUnavailable)).containsExactly(dal);
+    }
+
+    private static List<UUID> itemIds(TestApi.Response response) {
+        List<UUID> ids = new ArrayList<>();
+        response.body().get("details").get("itemIds").forEach(id -> ids.add(UUID.fromString(id.asString())));
+        return ids;
+    }
+
+    private static Map<String, String> withoutTraceId(TestApi.Response response) {
+        Map<String, String> fields = new java.util.TreeMap<>();
+        response.body().properties().forEach(e -> {
+            if (!e.getKey().equals("traceId")) {
+                fields.put(e.getKey(), e.getValue().toString());
+            }
+        });
+        return fields;
+    }
+
+    @Test
     void unavailableAndForeignItemsAreRefused() {
         String diner = seatDiner(table);
         api.put("/api/v1/menu/items/" + dal + "/availability", Map.of("available", false), owner.accessToken());

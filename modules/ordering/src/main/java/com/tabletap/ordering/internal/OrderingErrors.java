@@ -1,5 +1,9 @@
 package com.tabletap.ordering.internal;
 
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
 import org.springframework.http.HttpStatus;
 
 import com.tabletap.common.error.ApiException;
@@ -95,14 +99,21 @@ public final class OrderingErrors {
                 "An order with this Idempotency-Key is still being placed; retry shortly");
     }
 
-    public static ApiException itemsUnavailable() {
+    /** @param itemIds the items that cannot be ordered, returned as {@code details.itemIds} */
+    public static ApiException itemsUnavailable(List<UUID> itemIds) {
         return new ApiException(HttpStatus.CONFLICT, "ITEMS_UNAVAILABLE",
-                "Some items are no longer available; refresh the menu");
+                "Some items are no longer available; refresh the menu", itemDetails(itemIds));
     }
 
-    public static ApiException insufficientStock() {
+    /** @param itemIds the items without enough portions left, returned as {@code details.itemIds} */
+    public static ApiException insufficientStock(List<UUID> itemIds) {
         return new ApiException(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK",
-                "Not enough portions are left of some items; refresh the menu");
+                "Not enough portions are left of some items; refresh the menu", itemDetails(itemIds));
+    }
+
+    /** Only IDs the diner sent in the order: nothing about other restaurants' menus is revealed. */
+    private static Map<String, List<UUID>> itemDetails(List<UUID> itemIds) {
+        return itemIds.isEmpty() ? null : Map.of("itemIds", List.copyOf(itemIds));
     }
 
     public static ApiException orderNotPlaced() {
@@ -110,11 +121,11 @@ public final class OrderingErrors {
                 "This order could not be placed; try again with a new Idempotency-Key");
     }
 
-    /** Re-creates a stored rejection, so a retried request gets the same answer. */
-    public static ApiException byCode(String code) {
+    /** Re-creates a stored rejection, so a retried request gets the same answer, item IDs included. */
+    public static ApiException byCode(String code, List<UUID> itemIds) {
         return switch (code) {
-            case "ITEMS_UNAVAILABLE" -> itemsUnavailable();
-            case "INSUFFICIENT_STOCK" -> insufficientStock();
+            case "ITEMS_UNAVAILABLE" -> itemsUnavailable(itemIds);
+            case "INSUFFICIENT_STOCK" -> insufficientStock(itemIds);
             case "TABLE_SESSION_CLOSED" -> sessionClosed();
             default -> orderNotPlaced();
         };

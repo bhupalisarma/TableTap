@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.ordering.BillPaid;
 import com.tabletap.common.events.ordering.BillRequested;
+import com.tabletap.common.events.ordering.BillSplitChanged;
 import com.tabletap.common.events.ordering.OrderStatus;
 import com.tabletap.common.persistence.outbox.ModuleOutbox;
 import com.tabletap.common.security.AuthenticatedUser;
@@ -168,7 +169,18 @@ public class Billing {
                     values (?, ?, ?)""", rows);
         }
         bills.flush();
-        return statement(session);
+        Statement after = statement(session);
+        // Same transaction (outbox): realtime pushes it to the table, so every screen there sees the new split.
+        outbox.append(EventEnvelope.of(user.restaurantId(), splitChanged(after), clock));
+        return after;
+    }
+
+    private static BillSplitChanged splitChanged(Statement s) {
+        return new BillSplitChanged(s.bill().id(), s.session().id(), s.session().tableId(), s.splitVersion(),
+                s.splitMode().name(), s.bill().splitWays(), s.totalPaise(),
+                s.shares().stream().map(sh -> new BillSplitChanged.Share(sh.position(), sh.label(), sh.dinerId(),
+                        sh.amountPaise())).toList(),
+                s.lines().stream().map(l -> new BillSplitChanged.ItemSharers(l.orderItemId(), l.sharedBy())).toList());
     }
 
     /**

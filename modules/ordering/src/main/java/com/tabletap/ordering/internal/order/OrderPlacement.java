@@ -96,7 +96,7 @@ public class OrderPlacement {
             case IdempotencyKeys.Claim.Fresh fresh -> fresh.orderId();
             case IdempotencyKeys.Claim.TakenOver takenOver -> takenOver.orderId();
             case IdempotencyKeys.Claim.Completed done -> done.orderId(); // handled above
-            case IdempotencyKeys.Claim.Rejected rejected -> throw OrderingErrors.byCode(rejected.errorCode());
+            case IdempotencyKeys.Claim.Rejected rejected -> throw OrderingErrors.byCode(rejected.errorCode(), rejected.itemIds());
             case IdempotencyKeys.Claim.InProgress inProgress -> throw OrderingErrors.orderInProgress();
             case IdempotencyKeys.Claim.Mismatch mismatch -> throw OrderingErrors.idempotencyKeyReused();
         };
@@ -119,8 +119,10 @@ public class OrderPlacement {
                 case INSUFFICIENT_STOCK -> "INSUFFICIENT_STOCK";
                 case ALREADY_RELEASED -> "ORDER_NOT_PLACED";
             };
-            keys.reject(seat.sessionDinerId(), idempotencyKey, code);
-            throw OrderingErrors.byCode(code);
+            // The item IDs are kept with the refusal, so a retry with the same key gets the same body.
+            List<UUID> itemIds = code.equals("ORDER_NOT_PLACED") ? List.of() : rejected.itemIds();
+            keys.reject(seat.sessionDinerId(), idempotencyKey, code, itemIds);
+            throw OrderingErrors.byCode(code, itemIds);
         }
         ReservationResult.Reserved reserved = (ReservationResult.Reserved) reservation;
 
@@ -147,7 +149,7 @@ public class OrderPlacement {
                 // Release first: if it fails, the key stays PENDING and the sweeper releases the stock later.
                 try {
                     stock.release(restaurant, orderId);
-                    keys.reject(seat.sessionDinerId(), idempotencyKey, "TABLE_SESSION_CLOSED");
+                    keys.reject(seat.sessionDinerId(), idempotencyKey, "TABLE_SESSION_CLOSED", List.of());
                 } catch (DependencyUnavailableException e) {
                     log.warn("Could not release stock of order {} at a closed table now; the sweeper will", orderId);
                 }
@@ -155,7 +157,7 @@ public class OrderPlacement {
             }
             case LOST_RACE -> switch (keys.outcome(seat.sessionDinerId(), idempotencyKey)) {
                 case IdempotencyKeys.Claim.Completed done -> replay(restaurant, done.orderId());
-                case IdempotencyKeys.Claim.Rejected rejected -> throw OrderingErrors.byCode(rejected.errorCode());
+                case IdempotencyKeys.Claim.Rejected rejected -> throw OrderingErrors.byCode(rejected.errorCode(), rejected.itemIds());
                 default -> throw OrderingErrors.orderInProgress();
             };
         };

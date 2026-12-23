@@ -152,8 +152,20 @@ class MicroservicesFlowTest {
                 update -> update != null && update.toString().contains("SERVED"));
         assertThat(served.toString()).contains(orderId);
 
-        // Bill and payment at the counter; the table session closes
+        // Bill: the diner splits it; the split reaches the table's screens (ordering -> RabbitMQ -> realtime)
         assertThat(api.post("/api/v1/diner/bill/request", Map.of(), diner).status()).isEqualTo(200);
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 2, "version", 0), diner)
+                .status()).isEqualTo(200);
+        JsonNode split = StompTestClient.next(tableUpdates, "BILL_SPLIT_CHANGED", ASYNC.toMillis());
+        assertThat(split).as("split pushed live").isNotNull();
+        assertThat(split.get("data").get("splitWays").asInt()).isEqualTo(2);
+
+        // The table has an open session: catalog, told by ordering's TableSessionOpened event, refuses removal
+        TestApi.Response blocked = api.delete("/api/v1/tables/" + tableId, owner);
+        assertThat(blocked.status()).as(blocked.body().toString()).isEqualTo(409);
+        assertThat(blocked.error()).isEqualTo("TABLE_HAS_OPEN_SESSION");
+
+        // Payment at the counter; the table session closes
         String session = api.get("/api/v1/diner/session", diner).body().get("session").get("id").asString();
         TestApi.Response paid = api.post("/api/v1/table-sessions/" + session + "/bill/paid", Map.of(), owner);
         assertThat(paid.status()).as(paid.body().toString()).isEqualTo(200);
@@ -165,6 +177,11 @@ class MicroservicesFlowTest {
         assertThat(api.post("/api/v1/tables/" + tableId + "/rotate-token", Map.of(), owner).status()).isEqualTo(200);
         await().atMost(ASYNC).untilAsserted(() ->
                 assertThat(api.get("/api/v1/diner/session", diner).error()).isEqualTo("TABLE_ACCESS_REVOKED"));
+        // Realtime closes the diner's live connection too (through the Redis fan-out to every instance)
+        assertThat(dinerScreen.awaitRefusal(ASYNC.toMillis())).contains("TABLE_ACCESS_REVOKED");
+
+        // Once catalog has the TableSessionClosed event, the table can be removed (409 until then)
+        await().atMost(ASYNC).until(() -> api.delete("/api/v1/tables/" + tableId, owner).status() == 204);
     }
 
     private Integer stockOf(String owner, String itemId) {

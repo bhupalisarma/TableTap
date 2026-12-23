@@ -1,11 +1,16 @@
 package com.tabletap.ordering.internal.order;
 
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -39,7 +44,12 @@ class IdempotencyKeys {
         record Completed(UUID orderId) implements Claim {
         }
 
-        record Rejected(String errorCode) implements Claim {
+        /** @param itemIds the menu items the order was refused for; empty if the refusal names none */
+        record Rejected(String errorCode, List<UUID> itemIds) implements Claim {
+
+            public Rejected {
+                itemIds = List.copyOf(itemIds);
+            }
         }
 
         record InProgress() implements Claim {
@@ -88,7 +98,7 @@ class IdempotencyKeys {
                 return new Claim.Fresh(orderId);
             }
             return jdbc.query("""
-                    select request_hash, order_id, status, error_code, updated_at from ordering.idempotency_keys
+                    select request_hash, order_id, status, error_code, error_item_ids, updated_at from ordering.idempotency_keys
                     where session_diner_id = ? and idempotency_key = ? for update""",
                     rs -> {
                         rs.next();
@@ -98,8 +108,8 @@ class IdempotencyKeys {
                         UUID existing = rs.getObject("order_id", UUID.class);
                         return switch (rs.getString("status")) {
                             case "COMPLETED" -> new Claim.Completed(existing);
-                            case "REJECTED" -> new Claim.Rejected(rs.getString("error_code"));
-                            case "ABANDONED" -> new Claim.Rejected("ORDER_NOT_PLACED");
+                            case "REJECTED" -> new Claim.Rejected(rs.getString("error_code"), itemIds(rs));
+                            case "ABANDONED" -> new Claim.Rejected("ORDER_NOT_PLACED", List.of());
                             default -> {
                                 Instant lastSeen = rs.getTimestamp("updated_at").toInstant();
                                 if (lastSeen.plus(properties.pendingTakeoverAfter()).isAfter(clock.instant())) {
@@ -124,12 +134,23 @@ class IdempotencyKeys {
                 Timestamp.from(clock.instant()), sessionDinerId, key, orderId) == 1;
     }
 
-    /** Records why the order was not placed, so retries get the same answer. */
-    void reject(UUID sessionDinerId, String key, String errorCode) {
+    /** Records why the order was not placed, and which items it names, so retries get the same answer. */
+    void reject(UUID sessionDinerId, String key, String errorCode, List<UUID> itemIds) {
+        String ids = itemIds.isEmpty() ? null
+                : itemIds.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
         ownTransaction.executeWithoutResult(status -> jdbc.update("""
-                update ordering.idempotency_keys set status = 'REJECTED', error_code = ?, updated_at = ?
+                update ordering.idempotency_keys
+                set status = 'REJECTED', error_code = ?, error_item_ids = ?::uuid[], updated_at = ?
                 where session_diner_id = ? and idempotency_key = ? and status = 'PENDING'""",
-                errorCode, Timestamp.from(clock.instant()), sessionDinerId, key));
+                errorCode, ids, Timestamp.from(clock.instant()), sessionDinerId, key));
+    }
+
+    private static List<UUID> itemIds(ResultSet rs) throws SQLException {
+        Array array = rs.getArray("error_item_ids");
+        if (array == null) {
+            return List.of();
+        }
+        return Arrays.stream((Object[]) array.getArray()).map(id -> UUID.fromString(id.toString())).toList();
     }
 
     /**
@@ -148,14 +169,14 @@ class IdempotencyKeys {
     /** The outcome after losing a race to finish the same claim. */
     Claim outcome(UUID sessionDinerId, String key) {
         return jdbc.query("""
-                select order_id, status, error_code from ordering.idempotency_keys
+                select order_id, status, error_code, error_item_ids from ordering.idempotency_keys
                 where session_diner_id = ? and idempotency_key = ?""",
                 rs -> {
                     rs.next();
                     return switch (rs.getString("status")) {
                         case "COMPLETED" -> new Claim.Completed(rs.getObject("order_id", UUID.class));
-                        case "REJECTED" -> new Claim.Rejected(rs.getString("error_code"));
-                        case "ABANDONED" -> new Claim.Rejected("ORDER_NOT_PLACED");
+                        case "REJECTED" -> new Claim.Rejected(rs.getString("error_code"), itemIds(rs));
+                        case "ABANDONED" -> new Claim.Rejected("ORDER_NOT_PLACED", List.of());
                         default -> new Claim.InProgress();
                     };
                 }, sessionDinerId, key);

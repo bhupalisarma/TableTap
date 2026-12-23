@@ -20,6 +20,11 @@ public final class CatalogErrors {
         return new ApiException(HttpStatus.NOT_FOUND, "TABLE_NOT_FOUND", "Table not found");
     }
 
+    public static ApiException tableHasOpenSession() {
+        return new ApiException(HttpStatus.CONFLICT, "TABLE_HAS_OPEN_SESSION",
+                "This table has an open session; settle its bill (or close the session) before removing the table");
+    }
+
     public static ApiException tableLabelTaken() {
         return new ApiException(HttpStatus.CONFLICT, "TABLE_LABEL_TAKEN", "Another table already has this label");
     }

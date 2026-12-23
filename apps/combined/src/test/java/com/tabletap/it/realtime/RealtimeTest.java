@@ -26,7 +26,11 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventHandler;
+import com.tabletap.common.events.ordering.BillSplitChanged;
 import com.tabletap.common.events.ordering.OrderPlaced;
+import com.tabletap.common.realtime.RealtimeBroadcaster;
+import com.tabletap.common.realtime.RealtimeMessage;
+import com.tabletap.common.realtime.RealtimeTopic;
 import com.tabletap.it.support.ApiTestBase;
 import com.tabletap.it.support.MutableClock;
 import com.tabletap.it.support.StompTestClient;
@@ -47,6 +51,13 @@ class RealtimeTest extends ApiTestBase {
 
     @Autowired
     MutableClock clock;
+
+    @Autowired
+    RealtimeBroadcaster broadcaster;
+
+    @Autowired
+    @Qualifier("pushBillSplitChanged")
+    EventHandler<BillSplitChanged> pushBillSplitChanged;
 
     @Autowired
     @Qualifier("pushOrderPlaced")
@@ -214,6 +225,166 @@ class RealtimeTest extends ApiTestBase {
                 values (?, ?, 2, now())""", table.id(), owner.restaurantId().value());
 
         assertRefused(diner, tableTopic(table.id()));
+    }
+
+    @Test
+    void aDinerSubscribedBeforeARotationIsCutOffWhenTheEventIsProcessed() {
+        String diner = seatDiner(table);
+        String orderId = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
+        StompTestClient dinerClient = connect(diner);
+        BlockingQueue<JsonNode> dinerFeed = dinerClient.subscribeAndAwait(tableTopic(table.id()), broker);
+        BlockingQueue<JsonNode> menuFeed = dinerClient.subscribe(menuTopic(owner));
+        BlockingQueue<JsonNode> waiterFeed = listen(waiter.accessToken(), tableTopic(table.id()));
+        BlockingQueue<JsonNode> kitchenFeed = listen(kitchen.accessToken(), kitchenTopic());
+
+        String newCode = api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(), owner.accessToken())
+                .text("qrToken");
+        awaitTableChangeProcessed(table.id(), 2, false);
+
+        assertThat(dinerClient.awaitRefusal(WAIT)).as("closed once the event is processed, before any message")
+                .contains("TABLE_ACCESS_REVOKED");
+        await().atMost(Duration.ofSeconds(5)).alias("the server dropped the diner's subscriptions")
+                .until(() -> StompTestClient.subscriberCount(broker, tableTopic(table.id())) == 1);
+        moveOrder(kitchen, orderId, "ACCEPTED");
+        api.put("/api/v1/menu/items/" + dal + "/availability", Map.of("available", false), owner.accessToken());
+        assertThat(next(waiterFeed, "ORDER_STATUS_CHANGED", WAIT)).as("staff keep receiving").isNotNull();
+        assertThat(next(kitchenFeed, "ORDER_STATUS_CHANGED", WAIT)).isNotNull();
+        StompTestClient.assertNothingArrives(dinerFeed, m -> true, Duration.ofMillis(500));
+        assertThat(menuFeed).as("no menu pushes either").isEmpty();
+
+        // Signing in again with the new QR code works normally.
+        String again = seatDiner(new Table(table.id(), table.label(), newCode));
+        BlockingQueue<JsonNode> newFeed = listen(again, tableTopic(table.id()));
+        moveOrder(kitchen, orderId, "PREPARING");
+        JsonNode changed = next(newFeed, "ORDER_STATUS_CHANGED", WAIT);
+        assertThat(changed).as("the new sign-in receives the table's messages").isNotNull();
+        assertThat(changed.get("data").get("to").asString()).isEqualTo("PREPARING");
+    }
+
+    @Test
+    void aDinerSubscribedBeforeTheTableWasRemovedIsCutOff() {
+        // Signed in but not seated: the table has no open session, so it can be removed.
+        String diner = signInDiner(table.token(), uniqueEmail("diner"));
+        StompTestClient dinerClient = connect(diner);
+        BlockingQueue<JsonNode> dinerFeed = dinerClient.subscribeAndAwait(tableTopic(table.id()), broker);
+        BlockingQueue<JsonNode> ownerFeed = listen(owner.accessToken(), tableTopic(table.id()));
+
+        assertThat(api.delete("/api/v1/tables/" + table.id(), owner.accessToken()).status()).isEqualTo(204);
+        awaitTableChangeProcessed(table.id(), 0, true);
+
+        assertThat(dinerClient.awaitRefusal(WAIT)).contains("TABLE_ACCESS_REVOKED");
+        await().atMost(Duration.ofSeconds(5)).alias("only the owner is still subscribed")
+                .until(() -> StompTestClient.subscriberCount(broker, tableTopic(table.id())) == 1);
+        // A push for the table that arrives late still reaches staff, and not the diner.
+        broadcaster.broadcast(new RealtimeMessage(RealtimeTopic.table(owner.restaurantId(), table.id()), "LATE_PUSH",
+                Map.of("type", "LATE_PUSH", "data", Map.of())));
+        assertThat(next(ownerFeed, "LATE_PUSH", WAIT)).as("staff keep receiving").isNotNull();
+        StompTestClient.assertNothingArrives(dinerFeed, m -> true, Duration.ofMillis(500));
+    }
+
+    @Test
+    void dinerConnectionsAreCheckedAgainOnEveryMessage() {
+        String diner = seatDiner(table);
+        String orderId = placeOrder(diner, newKey(), List.of(line(dal, 1))).text("id");
+        StompTestClient dinerClient = connect(diner);
+        BlockingQueue<JsonNode> dinerFeed = dinerClient.subscribeAndAwait(tableTopic(table.id()), broker);
+        BlockingQueue<JsonNode> waiterFeed = listen(waiter.accessToken(), tableTopic(table.id()));
+        // As if the event had been recorded but the connection not yet closed: only realtime's copy changes.
+        jdbc.update("""
+                insert into realtime.table_token_generations (table_id, restaurant_id, token_generation, updated_at)
+                values (?, ?, 2, now())""", table.id(), owner.restaurantId().value());
+
+        moveOrder(kitchen, orderId, "ACCEPTED");
+
+        assertThat(next(waiterFeed, "ORDER_STATUS_CHANGED", WAIT)).as("the event was pushed").isNotNull();
+        StompTestClient.assertNothingArrives(dinerFeed, m -> true, Duration.ofMillis(500));
+        assertThat(dinerClient.awaitRefusal(WAIT)).as("closed at delivery").contains("TABLE_ACCESS_REVOKED");
+    }
+
+    @Test
+    void aSplitChangeReachesEveryScreenAtTheTableAndNoOtherTable() {
+        String asha = seatDiner(table);
+        String ravi = seatDiner(table);
+        Table other = createTable(owner, "T8");
+        String elsewhere = seatDiner(other);
+        placeOrder(asha, newKey(), List.of(line(dal, 3)));
+        BlockingQueue<JsonNode> raviFeed = listen(ravi, tableTopic(table.id()));
+        BlockingQueue<JsonNode> waiterFeed = listen(waiter.accessToken(), tableTopic(table.id()));
+        BlockingQueue<JsonNode> otherTable = listen(elsewhere, tableTopic(other.id()));
+
+        TestApi.Response split = api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 3, "version", 0),
+                asha);
+        assertThat(split.status()).isEqualTo(200);
+
+        JsonNode pushed = next(raviFeed, "BILL_SPLIT_CHANGED", WAIT);
+        assertThat(pushed).as("the other diner at the table sees it without reloading").isNotNull();
+        JsonNode data = pushed.get("data");
+        assertThat(data.get("sessionId").asString()).isEqualTo(split.text("sessionId"));
+        assertThat(data.get("splitVersion").asInt()).isEqualTo(1).isEqualTo(split.body().get("splitVersion").asInt());
+        assertThat(data.get("splitMode").asString()).isEqualTo("EQUAL");
+        assertThat(data.get("splitWays").asInt()).isEqualTo(3);
+        assertThat(data.get("totalPaise").asLong()).isEqualTo(split.body().get("totalPaise").asLong());
+        List<Long> pushedShares = new java.util.ArrayList<>();
+        data.get("shares").forEach(sh -> pushedShares.add(sh.get("amountPaise").asLong()));
+        List<Long> billShares = new java.util.ArrayList<>();
+        split.body().get("shares").forEach(sh -> billShares.add(sh.get("amountPaise").asLong()));
+        assertThat(pushedShares).as("the same shares as the bill endpoint").isEqualTo(billShares).hasSize(3);
+        assertThat(data.get("sharedBy")).hasSize(1);
+        assertThat(next(waiterFeed, "BILL_SPLIT_CHANGED", WAIT)).as("staff at the table see it too").isNotNull();
+        StompTestClient.assertNothingArrives(otherTable, m -> true, Duration.ofMillis(500));
+    }
+
+    @Test
+    void aStaleSplitWriteIsRefusedAndPublishesNothing() {
+        String asha = seatDiner(table);
+        String ravi = seatDiner(table);
+        placeOrder(asha, newKey(), List.of(line(dal, 2)));
+        assertThat(api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 2, "version", 0), asha)
+                .status()).isEqualTo(200);
+        BlockingQueue<JsonNode> raviFeed = listen(ravi, tableTopic(table.id()));
+        int eventsBefore = splitEvents();
+
+        TestApi.Response stale = api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 4, "version", 0),
+                ravi);
+
+        assertThat(stale.status()).isEqualTo(409);
+        assertThat(stale.error()).isEqualTo("SPLIT_CHANGED");
+        assertThat(splitEvents()).as("no event written").isEqualTo(eventsBefore);
+        StompTestClient.assertNothingArrives(raviFeed, m -> "BILL_SPLIT_CHANGED".equals(m.get("type").asString()),
+                Duration.ofMillis(500));
+    }
+
+    @Test
+    void aRedeliveredSplitChangeIsPushedOnce() {
+        String asha = seatDiner(table);
+        placeOrder(asha, newKey(), List.of(line(dal, 2)));
+        api.put("/api/v1/diner/bill/split", Map.of("mode", "EQUAL", "ways", 2, "version", 0), asha);
+        await().atMost(Duration.ofSeconds(5)).until(() -> splitEvents() == 1);
+        String envelope = jdbc.queryForObject(
+                "select envelope::text from ordering.outbox_events where event_type = 'BillSplitChanged' "
+                        + "and restaurant_id = ?", String.class, owner.restaurantId().value());
+        EventEnvelope<BillSplitChanged> event = json.readValue(envelope,
+                json.getTypeFactory().constructParametricType(EventEnvelope.class, BillSplitChanged.class));
+        await().atMost(Duration.ofSeconds(5)).until(() -> processedSplitPushes(event.eventId()) == 1);
+        BlockingQueue<JsonNode> feed = listen(waiter.accessToken(), tableTopic(table.id()));
+
+        pushBillSplitChanged.handle(event);
+
+        StompTestClient.assertNothingArrives(feed, m -> "BILL_SPLIT_CHANGED".equals(m.get("type").asString()),
+                Duration.ofMillis(500));
+    }
+
+    private int splitEvents() {
+        Integer count = jdbc.queryForObject("select count(*) from ordering.outbox_events "
+                + "where event_type = 'BillSplitChanged' and restaurant_id = ?", Integer.class,
+                owner.restaurantId().value());
+        return count == null ? 0 : count;
+    }
+
+    private int processedSplitPushes(UUID eventId) {
+        Integer count = jdbc.queryForObject("select count(*) from realtime.processed_events "
+                + "where consumer = 'realtime.bill-split-changed' and event_id = ?", Integer.class, eventId);
+        return count == null ? 0 : count;
     }
 
     @Test
