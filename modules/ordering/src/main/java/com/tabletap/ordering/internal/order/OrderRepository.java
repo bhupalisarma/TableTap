@@ -1,5 +1,6 @@
 package com.tabletap.ordering.internal.order;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -25,9 +26,17 @@ interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query("select o from Order o where o.id = :id and o.restaurantId = :restaurantId")
     Optional<Order> findForUpdate(UUID id, UUID restaurantId);
 
+    /** Placed in [from, to): from inclusive, to exclusive. */
     @Query("select o from Order o where o.restaurantId = :restaurantId and o.status in :statuses "
-            + "and (:sessionId is null or o.sessionId = :sessionId)")
-    Page<Order> search(UUID restaurantId, Collection<OrderStatus> statuses, UUID sessionId, Pageable pageable);
+            + "and (:sessionId is null or o.sessionId = :sessionId) "
+            + "and o.createdAt >= :from and o.createdAt < :to")
+    Page<Order> search(UUID restaurantId, Collection<OrderStatus> statuses, UUID sessionId, Instant from, Instant to,
+            Pageable pageable);
+
+    /** Orders per status placed in [from, to), as [status, count] pairs; statuses with none are left out. */
+    @Query("select o.status, count(o) from Order o where o.restaurantId = :restaurantId "
+            + "and o.createdAt >= :from and o.createdAt < :to group by o.status")
+    List<Object[]> countByStatus(UUID restaurantId, Instant from, Instant to);
 
     @Query("select o from Order o where o.restaurantId = :restaurantId and o.sessionId = :sessionId order by o.createdAt")
     List<Order> findBySession(UUID restaurantId, UUID sessionId);

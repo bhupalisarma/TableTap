@@ -106,8 +106,31 @@ public class MenuImport {
             int dishesUnchanged) {
     }
 
-    /** @param valid true when there are no errors, so confirming would import the file */
-    public record Preview(boolean valid, List<ImportError> errors, Summary summary) {
+    /**
+     * @param valid true when there are no errors, so confirming would import the file
+     * @param rows  every data row in file order, including rows with errors (DR-038)
+     */
+    public record Preview(boolean valid, List<ImportError> errors, Summary summary, List<PreviewRow> rows) {
+    }
+
+    /** What confirming would do with a row that has no errors. */
+    public enum RowAction { CREATE, UPDATE, UNCHANGED }
+
+    /**
+     * One data row as read (DR-038). A value that could not be read (missing or invalid: see {@code errors}) is
+     * null; description and stock are also null when empty (no description; stock not tracked).
+     *
+     * @param row    the row's number in the file, as in {@link ImportError#row()} (the header is row 1)
+     * @param action null when the row has errors
+     * @param errors this row's errors, also listed in {@link Preview#errors()}
+     */
+    public record PreviewRow(int row, String section, String name, String description, Long pricePaise, Boolean veg,
+            Boolean available, Integer stock, RowAction action, List<ImportError> errors) {
+    }
+
+    /** A data row as read, valid or not: each value is null if it could not be read. */
+    private record Draft(int number, String section, String name, String description, Long pricePaise, Boolean veg,
+            Boolean available, Integer stock) {
     }
 
     /** One valid data row. {@code stock} is null for "not tracked". */
@@ -115,7 +138,8 @@ public class MenuImport {
             boolean available, Integer stock) {
     }
 
-    private record Parsed(List<Row> rows, boolean hasStockColumn) {
+    /** @param drafts every data row, valid or not, in file order */
+    private record Parsed(List<Row> rows, boolean hasStockColumn, List<Draft> drafts) {
     }
 
     /** What to do for one row: create, or update an existing item (unless nothing changes). */
@@ -157,7 +181,26 @@ public class MenuImport {
         List<ImportError> errors = new ArrayList<>();
         Parsed parsed = parse(csv, maxRows, errors);
         Plan plan = plan(restaurantId, parsed, errors);
-        return new Preview(errors.isEmpty(), List.copyOf(errors), plan.summary());
+        return new Preview(errors.isEmpty(), List.copyOf(errors), plan.summary(), rows(parsed, plan, errors));
+    }
+
+    /** Every data row with what confirming would do, or with its errors (DR-038). */
+    private static List<PreviewRow> rows(Parsed parsed, Plan plan, List<ImportError> errors) {
+        Map<Integer, List<ImportError>> errorsByRow = new HashMap<>();
+        for (ImportError error : errors) {
+            errorsByRow.computeIfAbsent(error.row(), r -> new ArrayList<>()).add(error);
+        }
+        Map<Integer, Step> stepsByRow = new HashMap<>();
+        plan.steps().forEach(step -> stepsByRow.put(step.row().number(), step));
+        return parsed.drafts().stream().map(d -> {
+            List<ImportError> rowErrors = List.copyOf(errorsByRow.getOrDefault(d.number(), List.of()));
+            Step step = stepsByRow.get(d.number());
+            RowAction action = !rowErrors.isEmpty() || step == null ? null
+                    : step.existing() == null ? RowAction.CREATE
+                    : step.changes() ? RowAction.UPDATE : RowAction.UNCHANGED;
+            return new PreviewRow(d.number(), d.section(), d.name(), d.description(), d.pricePaise(), d.veg(),
+                    d.available(), d.stock(), action, rowErrors);
+        }).toList();
     }
 
     /**
@@ -206,42 +249,44 @@ public class MenuImport {
         } catch (CharacterCodingException e) {
             errors.add(new ImportError(0, null, NOT_UTF8,
                     "The file is not UTF-8 text; in your spreadsheet, save it as \"CSV UTF-8\""));
-            return new Parsed(List.of(), false);
+            return new Parsed(List.of(), false, List.of());
         }
         if (text.replace("\uFEFF", "").isBlank()) {
             errors.add(new ImportError(0, null, FILE_EMPTY, "The file is empty"));
-            return new Parsed(List.of(), false);
+            return new Parsed(List.of(), false, List.of());
         }
         CsvParser.Result result;
         try {
             result = CsvParser.parse(text, maxRows + 1);
         } catch (CsvParser.MalformedCsvException e) {
             errors.add(new ImportError(e.record(), null, MALFORMED_CSV, e.getMessage()));
-            return new Parsed(List.of(), false);
+            return new Parsed(List.of(), false, List.of());
         }
         if (result.truncated()) {
             errors.add(new ImportError(0, null, TOO_MANY_ROWS,
                     "At most " + maxRows + " rows after the header; split the file"));
-            return new Parsed(List.of(), false);
+            return new Parsed(List.of(), false, List.of());
         }
 
         Map<String, Integer> columns = header(result.records().getFirst(), errors);
         if (columns == null) {
-            return new Parsed(List.of(), false);
+            return new Parsed(List.of(), false, List.of());
         }
         List<CsvParser.Record> data = result.records().subList(1, result.records().size()).stream()
                 .filter(r -> !r.blank()).toList();
         if (data.isEmpty()) {
             errors.add(new ImportError(0, null, NO_DISHES, "The file has a header but no dishes"));
-            return new Parsed(List.of(), columns.containsKey(STOCK));
+            return new Parsed(List.of(), columns.containsKey(STOCK), List.of());
         }
 
         List<Row> rows = new ArrayList<>();
+        List<Draft> drafts = new ArrayList<>();
         Map<String, Integer> firstRowOfName = new HashMap<>();
         for (CsvParser.Record record : data) {
             if (record.fields().size() != columns.size()) {
                 errors.add(new ImportError(record.number(), null, WRONG_FIELD_COUNT, "Expected " + columns.size()
                         + " fields, found " + record.fields().size() + "; quote any field that contains a comma"));
+                drafts.add(new Draft(record.number(), null, null, null, null, null, null, null));
                 continue;
             }
             int before = errors.size();
@@ -261,11 +306,12 @@ public class MenuImport {
                             + "across the menu)"));
                 }
             }
+            drafts.add(new Draft(record.number(), section, name, description, price, veg, available, stock));
             if (errors.size() == before) {
                 rows.add(new Row(record.number(), section, name, description, price, veg, available, stock));
             }
         }
-        return new Parsed(rows, columns.containsKey(STOCK));
+        return new Parsed(rows, columns.containsKey(STOCK), drafts);
     }
 
     /** @return column name to index, or null (with errors added) if the header is not usable */

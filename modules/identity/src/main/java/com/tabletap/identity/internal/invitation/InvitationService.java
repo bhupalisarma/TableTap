@@ -2,6 +2,8 @@ package com.tabletap.identity.internal.invitation;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -23,6 +25,7 @@ import com.tabletap.common.security.Role;
 import com.tabletap.common.tenant.RestaurantId;
 import com.tabletap.identity.internal.IdentityErrors;
 import com.tabletap.identity.internal.config.IdentityProperties;
+import com.tabletap.identity.internal.staff.RestaurantNames;
 import com.tabletap.identity.internal.staff.StaffService;
 import com.tabletap.identity.internal.staff.StaffUser;
 import com.tabletap.identity.internal.staff.StaffUserRepository;
@@ -38,10 +41,13 @@ public class InvitationService {
     private final PasswordEncoder passwordEncoder;
     private final ModuleOutbox outbox;
     private final IdentityProperties properties;
+    private final RestaurantNames restaurantNames;
     private final Clock clock;
 
     public InvitationService(StaffInvitationRepository invitations, StaffUserRepository staff, StaffService staffService,
-            PasswordEncoder passwordEncoder, @Qualifier("identityOutbox") ModuleOutbox identityOutbox, IdentityProperties properties, Clock clock) {
+            PasswordEncoder passwordEncoder, @Qualifier("identityOutbox") ModuleOutbox identityOutbox,
+            IdentityProperties properties, RestaurantNames restaurantNames, Clock clock) {
+        this.restaurantNames = restaurantNames;
         this.invitations = invitations;
         this.staff = staff;
         this.staffService = staffService;
@@ -120,7 +126,8 @@ public class InvitationService {
                 .orElseThrow(IdentityErrors::invitationInvalid);
         requireUsable(invitation);
         if (staff.existsByEmail(invitation.email())) {
-            throw IdentityErrors.emailTaken();
+            // The inviting restaurant's name only: which restaurant the email belongs to is never revealed.
+            throw IdentityErrors.emailTaken(restaurantDetails(invitation));
         }
         Instant now = clock.instant();
         StaffUser user = staffService.create(new StaffUser(
@@ -130,13 +137,24 @@ public class InvitationService {
         return staffService.startSession(user);
     }
 
+    /** The name of the restaurant that sent this invitation, or null if not known yet. */
+    public String restaurantName(StaffInvitation invitation) {
+        return restaurantNames.find(invitation.restaurantId()).orElse(null);
+    }
+
+    private Map<String, String> restaurantDetails(StaffInvitation invitation) {
+        Map<String, String> details = new HashMap<>();
+        details.put("restaurantName", restaurantName(invitation)); // may be null: the field is still present
+        return details;
+    }
+
     private void requireUsable(StaffInvitation invitation) {
         Instant now = clock.instant();
         if (invitation.status() != StaffInvitation.Status.PENDING) {
             throw IdentityErrors.invitationInvalid();
         }
         if (!invitation.isUsable(now)) {
-            throw IdentityErrors.invitationExpired();
+            throw IdentityErrors.invitationExpired(restaurantDetails(invitation));
         }
     }
 }

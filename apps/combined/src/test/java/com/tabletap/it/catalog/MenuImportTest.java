@@ -73,6 +73,87 @@ class MenuImportTest extends ApiTestBase {
     }
 
     @Test
+    void thePreviewReturnsEveryRowInFileOrderWithItsValuesAndAction() {
+        TestApi.Response preview = preview(owner, MENU);
+
+        JsonNode rows = preview.body().get("rows");
+        assertThat(rows).hasSize(4);
+        assertThat(rows).extracting(r -> r.get("row").asInt()).containsExactly(2, 3, 4, 5);
+        JsonNode tikka = rows.get(0);
+        assertThat(tikka.get("section").asString()).isEqualTo("Starters");
+        assertThat(tikka.get("name").asString()).isEqualTo("Paneer Tikka");
+        assertThat(tikka.get("description").asString()).isEqualTo("Charcoal-grilled cottage cheese");
+        assertThat(tikka.get("pricePaise").asLong()).isEqualTo(24_950);
+        assertThat(tikka.get("veg").asBoolean()).isTrue();
+        assertThat(tikka.get("available").asBoolean()).isTrue();
+        assertThat(tikka.get("stock").isNull()).as("empty: not tracked").isTrue();
+        assertThat(tikka.get("action").asString()).isEqualTo("CREATE");
+        assertThat(tikka.get("errors")).isEmpty();
+        JsonNode butterChicken = rows.get(3);
+        assertThat(butterChicken.get("description").isNull()).isTrue();
+        assertThat(butterChicken.get("veg").asBoolean()).isFalse();
+        assertThat(butterChicken.get("available").asBoolean()).isFalse();
+        assertThat(butterChicken.get("stock").asInt()).isEqualTo(5);
+    }
+
+    @Test
+    void previewRowsSayWhetherEachDishWouldBeCreatedUpdatedOrLeftUnchanged() {
+        assertThat(importCsv(owner, MENU).status()).isEqualTo(200);
+        String next = HEADER
+                + "Starters,Paneer Tikka,Charcoal-grilled cottage cheese,249.50,yes,yes,\n"
+                + "Mains,Dal Makhani,\"Black lentils, slow-cooked\",240,yes,yes,\n"
+                + "Desserts,Kulfi,,90,yes,yes,\n";
+
+        JsonNode rows = preview(owner, next).body().get("rows");
+
+        assertThat(rows).extracting(r -> r.get("name").asString() + ":" + r.get("action").asString())
+                .containsExactly("Paneer Tikka:UNCHANGED", "Dal Makhani:UPDATE", "Kulfi:CREATE");
+    }
+
+    @Test
+    void rowsWithErrorsStillAppearWithTheirErrorsAndTheValuesThatCouldBeRead() {
+        String csv = HEADER
+                + "Starters,Paneer Tikka,,249.50,yes,yes,\n"
+                + "Starters,Samosa,,₹40,maybe,yes,\n"
+                + "Starters,too,few\n"
+                + "Mains,Paneer Tikka,,100,yes,yes,\n";
+
+        TestApi.Response preview = preview(owner, csv);
+
+        assertThat(preview.body().get("valid").asBoolean()).isFalse();
+        assertThat(errors(preview)).as("the existing list is unchanged")
+                .containsExactly("3:price:INVALID_PRICE", "3:veg:INVALID_YES_NO", "4:-:WRONG_FIELD_COUNT",
+                        "5:name:DUPLICATE_DISH");
+        JsonNode rows = preview.body().get("rows");
+        assertThat(rows).extracting(r -> r.get("row").asInt()).containsExactly(2, 3, 4, 5);
+        assertThat(rows.get(0).get("action").asString()).isEqualTo("CREATE");
+        JsonNode samosa = rows.get(1);
+        assertThat(samosa.get("action").isNull()).isTrue();
+        assertThat(samosa.get("name").asString()).isEqualTo("Samosa");
+        assertThat(samosa.get("pricePaise").isNull()).as("not readable").isTrue();
+        assertThat(samosa.get("veg").isNull()).isTrue();
+        assertThat(samosa.get("available").asBoolean()).isTrue();
+        assertThat(samosa.get("errors")).extracting(e -> e.get("code").asString())
+                .containsExactly("INVALID_PRICE", "INVALID_YES_NO");
+        assertThat(rows.get(2).get("name").isNull()).as("a row with the wrong field count has no values").isTrue();
+        assertThat(rows.get(2).get("errors")).extracting(e -> e.get("code").asString())
+                .containsExactly("WRONG_FIELD_COUNT");
+        assertThat(rows.get(3).get("errors")).extracting(e -> e.get("code").asString())
+                .containsExactly("DUPLICATE_DISH");
+    }
+
+    @Test
+    void aDishInAnotherSectionShowsItsErrorOnItsRow() {
+        assertThat(importCsv(owner, MENU).status()).isEqualTo(200);
+
+        JsonNode rows = preview(owner, HEADER + "Mains,Paneer Tikka,,249.50,yes,yes,\n").body().get("rows");
+
+        assertThat(rows.get(0).get("action").isNull()).isTrue();
+        assertThat(rows.get(0).get("errors")).extracting(e -> e.get("code").asString())
+                .containsExactly("NAME_IN_OTHER_SECTION");
+    }
+
+    @Test
     void existingSectionsAreReusedAndOnlyMissingOnesCreated() {
         createCategory(owner, "Mains");
 

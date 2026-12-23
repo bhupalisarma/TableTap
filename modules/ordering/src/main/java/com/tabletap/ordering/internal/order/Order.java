@@ -40,6 +40,10 @@ public class Order {
     @Column(name = "diner_id", nullable = false, updatable = false)
     private UUID dinerId;
 
+    /** 1, 2, 3... per restaurant, in placement order (DR-037). */
+    @Column(name = "number", nullable = false, updatable = false)
+    private long number;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private OrderStatus status;
@@ -61,9 +65,10 @@ public class Order {
     protected Order() {
     }
 
-    Order(UUID id, RestaurantId restaurantId, UUID sessionId, UUID sessionDinerId, UUID dinerId, List<OrderItem> items,
-            Instant now) {
+    Order(UUID id, long number, RestaurantId restaurantId, UUID sessionId, UUID sessionDinerId, UUID dinerId,
+            List<OrderItem> items, Instant now) {
         this.id = id;
+        this.number = number;
         this.restaurantId = restaurantId.value();
         this.sessionId = sessionId;
         this.sessionDinerId = sessionDinerId;
@@ -77,6 +82,10 @@ public class Order {
 
     public UUID id() {
         return id;
+    }
+
+    public long number() {
+        return number;
     }
 
     public RestaurantId restaurantId() {

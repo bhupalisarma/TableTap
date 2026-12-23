@@ -3,6 +3,7 @@ package com.tabletap.catalog.internal.web;
 import java.time.Instant;
 import java.util.UUID;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -98,7 +99,7 @@ final class CatalogDtos {
 
         MenuService.ItemInput input() {
             return new MenuService.ItemInput(categoryId, name, description, pricePaise,
-                    position == null ? 0 : position, veg);
+                    position == null ? 0 : position, veg, false);
         }
     }
 
@@ -107,15 +108,26 @@ final class CatalogDtos {
      *
      * @param veg vegetarian; omit to leave it unchanged
      */
+    /**
+     * Updating a dish. The type: veg true or false sets it; veg absent or null leaves it as it is (unchanged for
+     * existing clients); clearVeg true sets it back to "not stated" (DR-039).
+     */
     record UpdateItemRequest(@NotNull UUID categoryId, @NotBlank @Size(max = MAX_NAME) String name,
             @Size(max = MAX_DESCRIPTION) String description,
             @NotNull @Min(1) @Max(MAX_PRICE_PAISE) Long pricePaise,
             @Min(0) @Max(MAX_POSITION) Integer position,
-            Boolean veg) {
+            Boolean veg,
+            Boolean clearVeg) {
 
         MenuService.ItemInput input() {
             return new MenuService.ItemInput(categoryId, name, description, pricePaise,
-                    position == null ? 0 : position, veg);
+                    position == null ? 0 : position, veg, Boolean.TRUE.equals(clearVeg));
+        }
+
+        /** veg sets the type; clearVeg: true sets it back to "not stated"; both together are refused (DR-039). */
+        @AssertTrue(message = "send either veg or clearVeg, not both")
+        boolean isVegChoiceValid() {
+            return veg == null || !Boolean.TRUE.equals(clearVeg);
         }
     }
 

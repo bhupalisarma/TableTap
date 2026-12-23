@@ -3,17 +3,22 @@ package com.tabletap.ordering.internal.order;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.tabletap.common.error.ApiException;
+import com.tabletap.common.error.ErrorCodes;
 import com.tabletap.common.events.ordering.OrderStatus;
 import com.tabletap.common.security.AuthenticatedUser;
 import com.tabletap.common.security.Role;
@@ -88,13 +93,46 @@ public class OrderService {
         return new OrderWithHistory(order, history.history(orderId, restaurant.value()));
     }
 
+    /** Before any order: used when the range has no start. */
+    private static final Instant NO_START = Instant.EPOCH;
+    /** After any order: used when the range has no end. */
+    private static final Instant NO_END = Instant.parse("9999-12-31T00:00:00Z");
+
+    /**
+     * Orders placed in [from, to) (DR-040); a null bound leaves that side open.
+     *
+     * @throws ApiException VALIDATION_FAILED (400) if from is not before to
+     */
     @Transactional(readOnly = true)
     public Page<Order> search(RestaurantId restaurant, Collection<OrderStatus> statuses, UUID sessionId,
-            Pageable pageable) {
+            Instant from, Instant to, Pageable pageable) {
+        requireRange(from, to);
         Collection<OrderStatus> wanted = statuses == null || statuses.isEmpty() ? EnumSet.allOf(OrderStatus.class) : statuses;
-        Page<Order> page = orders.search(restaurant.value(), wanted, sessionId, pageable);
+        Page<Order> page = orders.search(restaurant.value(), wanted, sessionId, from == null ? NO_START : from,
+                to == null ? NO_END : to, pageable);
         page.forEach(o -> o.items().size());
         return page;
+    }
+
+    /** How many orders of each status were placed in [from, to): every status is present, zero if none (DR-040). */
+    @Transactional(readOnly = true)
+    public Map<OrderStatus, Long> countByStatus(RestaurantId restaurant, Instant from, Instant to) {
+        requireRange(from, to);
+        Map<OrderStatus, Long> counts = new EnumMap<>(OrderStatus.class);
+        for (OrderStatus status : OrderStatus.values()) {
+            counts.put(status, 0L);
+        }
+        for (Object[] row : orders.countByStatus(restaurant.value(), from == null ? NO_START : from,
+                to == null ? NO_END : to)) {
+            counts.put((OrderStatus) row[0], (Long) row[1]);
+        }
+        return counts;
+    }
+
+    private static void requireRange(Instant from, Instant to) {
+        if (from != null && to != null && !from.isBefore(to)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, ErrorCodes.VALIDATION_FAILED, "from must be before to");
+        }
     }
 
     @Transactional(readOnly = true)

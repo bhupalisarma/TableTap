@@ -11,7 +11,13 @@ public final class IdentityErrors {
     }
 
     public static ApiException emailTaken() {
-        return new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN", "An account with this email already exists");
+        return emailTaken(null);
+    }
+
+    /** @param details for an invitation: the inviting restaurant's name (never another restaurant's) */
+    public static ApiException emailTaken(Object details) {
+        return new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN", "An account with this email already exists",
+                details);
     }
 
     public static ApiException invalidCredentials() {
@@ -56,8 +62,10 @@ public final class IdentityErrors {
         return new ApiException(HttpStatus.NOT_FOUND, "INVITATION_INVALID", "This invitation link is not valid");
     }
 
-    public static ApiException invitationExpired() {
-        return new ApiException(HttpStatus.GONE, "INVITATION_EXPIRED", "This invitation has expired; ask for a new one");
+    /** @param details the inviting restaurant's name, so the screen can say who to ask */
+    public static ApiException invitationExpired(Object details) {
+        return new ApiException(HttpStatus.GONE, "INVITATION_EXPIRED", "This invitation has expired; ask for a new one",
+                details);
     }
 
     public static ApiException invitationNotPending() {

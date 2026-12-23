@@ -43,8 +43,12 @@ public class MenuService {
 
     /** What an owner sends to create or edit an item. */
     /** @param veg vegetarian, or null: not stated on create, left unchanged on edit */
+    /**
+     * @param veg      on update, null leaves the type as it is
+     * @param clearVeg on update, sets the type back to "not stated" (DR-039); never together with veg
+     */
     public record ItemInput(UUID categoryId, String name, String description, long pricePaise, int position,
-            Boolean veg) {
+            Boolean veg, boolean clearVeg) {
 
         MenuItem.Details details() {
             String cleanDescription = description == null || description.isBlank() ? null : description.strip();
@@ -130,7 +134,9 @@ public class MenuService {
             throw CatalogErrors.itemNameTaken();
         }
         item.apply(input.categoryId(), details, clock.instant());
-        if (input.veg() != null) {
+        if (input.clearVeg()) {
+            item.setVeg(null, clock.instant());
+        } else if (input.veg() != null) {
             item.setVeg(input.veg(), clock.instant());
         }
         saveItem(item);

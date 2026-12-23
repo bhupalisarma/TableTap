@@ -2,6 +2,7 @@ package com.tabletap.ordering.internal.web;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -66,23 +67,32 @@ final class OrderingDtos {
      * @param history    staff detail view only
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record OrderView(UUID id, UUID sessionId, OrderStatus status, long totalPaise, Instant placedAt, Instant updatedAt,
+    /** @param number the order's number at the restaurant: 1, 2, 3... in placement order */
+    record OrderView(UUID id, long number, UUID sessionId, OrderStatus status, long totalPaise, Instant placedAt, Instant updatedAt,
             List<ItemView> items, Boolean placedByMe, List<HistoryView> history) {
 
         static OrderView forStaff(Order o) {
-            return new OrderView(o.id(), o.sessionId(), o.status(), o.totalPaise(), o.createdAt(), o.updatedAt(),
+            return new OrderView(o.id(), o.number(), o.sessionId(), o.status(), o.totalPaise(), o.createdAt(), o.updatedAt(),
                     o.items().stream().map(ItemView::of).toList(), null, null);
         }
 
         static OrderView forStaff(Order o, List<OrderStatusChange> history) {
-            return new OrderView(o.id(), o.sessionId(), o.status(), o.totalPaise(), o.createdAt(), o.updatedAt(),
+            return new OrderView(o.id(), o.number(), o.sessionId(), o.status(), o.totalPaise(), o.createdAt(), o.updatedAt(),
                     o.items().stream().map(ItemView::of).toList(), null, history.stream().map(HistoryView::of).toList());
         }
 
         static OrderView forDiner(Order o, UUID dinerId) {
-            return new OrderView(o.id(), o.sessionId(), o.status(), o.totalPaise(), o.createdAt(), o.updatedAt(),
+            return new OrderView(o.id(), o.number(), o.sessionId(), o.status(), o.totalPaise(), o.createdAt(), o.updatedAt(),
                     o.items().stream().map(ItemView::of).toList(), o.dinerId().equals(dinerId), null);
         }
+    }
+
+    /**
+     * Orders per status placed in [from, to) (DR-040); a null bound was left open.
+     *
+     * @param byStatus every status, zero if none
+     */
+    record OrderCounts(Instant from, Instant to, long total, Map<OrderStatus, Long> byStatus) {
     }
 
     record SessionView(UUID id, UUID tableId, String tableLabel, TableSession.Status status, Instant openedAt,

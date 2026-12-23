@@ -28,7 +28,7 @@ class OrderEvents {
 
     @Transactional(propagation = Propagation.MANDATORY)
     void placed(Order order, TableSession session) {
-        outbox.append(EventEnvelope.of(order.restaurantId(), new OrderPlaced(order.id(), session.id(), session.tableId(),
+        outbox.append(EventEnvelope.of(order.restaurantId(), new OrderPlaced(order.id(), order.number(), session.id(), session.tableId(),
                 session.tableLabel(), order.items().stream()
                         .map(i -> new OrderPlaced.Line(i.itemId(), i.name(), i.quantity(), i.unitPricePaise(), i.note()))
                         .toList(), order.totalPaise()), clock));
@@ -36,7 +36,7 @@ class OrderEvents {
 
     @Transactional(propagation = Propagation.MANDATORY)
     void statusChanged(Order order, TableSession session, OrderStatus from, String actorRole, String reason) {
-        outbox.append(EventEnvelope.of(order.restaurantId(), new OrderStatusChanged(order.id(), session.id(),
+        outbox.append(EventEnvelope.of(order.restaurantId(), new OrderStatusChanged(order.id(), order.number(), session.id(),
                 session.tableId(), session.tableLabel(), from, order.status(), actorRole, reason), clock));
     }
 }

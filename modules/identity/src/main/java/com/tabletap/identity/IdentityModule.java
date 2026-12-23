@@ -13,11 +13,12 @@ import com.tabletap.common.persistence.outbox.OutboxRelay;
 public class IdentityModule {
 
     public static final String SCHEMA = "identity";
+    public static final ModuleSchema SCHEMA_REF = new ModuleSchema(SCHEMA);
 
     /** This module's tables live only in the {@value #SCHEMA} schema; no other module may read them. */
     @Bean
     ModuleSchema identitySchema() {
-        return new ModuleSchema(SCHEMA);
+        return SCHEMA_REF;
     }
 
     @Bean

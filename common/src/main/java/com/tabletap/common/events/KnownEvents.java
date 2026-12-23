@@ -7,6 +7,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.tabletap.common.events.catalog.ItemAvailabilityChanged;
+import com.tabletap.common.events.catalog.RestaurantNamed;
 import com.tabletap.common.events.catalog.TableTokenRotated;
 import com.tabletap.common.events.identity.OtpRequested;
 import com.tabletap.common.events.identity.RestaurantRegistered;
@@ -32,6 +33,7 @@ public final class KnownEvents {
             StaffInvited.class,
             OtpRequested.class,
             ItemAvailabilityChanged.class,
+            RestaurantNamed.class,
             TableTokenRotated.class,
             OrderPlaced.class,
             OrderStatusChanged.class,

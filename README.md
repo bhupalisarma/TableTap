@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data) and 6.6 (staff reactivation) are approved, and Phase 6.7 (four backend changes from the design review) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. Phases 6.5 (CSV menu import and demo data), 6.6 (staff reactivation) and 6.7 (four backend changes from the design review) are approved, and Phase 6.8 (five backend changes the frontend needs) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -209,7 +209,7 @@ The full reference is the OpenAPI document per module, at `/v3/api-docs/{module}
 { "error": "INVALID_CREDENTIALS", "message": "Email or password is incorrect", "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }
 ```
 
-A few errors add a machine-readable `details` field; it is omitted otherwise. At present only `409 SPLIT_CHANGED` uses it, carrying the current bill split.
+A few errors add a machine-readable `details` field; it is omitted otherwise: `409 SPLIT_CHANGED` (the current bill split), `409 INSUFFICIENT_STOCK` and `409 ITEMS_UNAVAILABLE` (`itemIds`), and `410 INVITATION_EXPIRED` and `409 EMAIL_TAKEN` on an invitation (`restaurantName`, the inviting restaurant's).
 
 | Endpoint | Who | Purpose |
 |---|---|---|
@@ -217,7 +217,7 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 | `POST /api/v1/auth/login` | public | Email and password; returns an access token (15 min) and a refresh token |
 | `POST /api/v1/auth/refresh` | public | Rotates the refresh token; reusing an old one revokes the whole login |
 | `POST /api/v1/auth/logout` | public | Revokes the refresh token |
-| `POST /api/v1/auth/invitations/preview`, `/accept` | public (token) | Staff invitation link |
+| `POST /api/v1/auth/invitations/preview`, `/accept` | public (token) | Staff invitation link. The preview gives the email, role, expiry and the inviting restaurant's `restaurantName`; `410 INVITATION_EXPIRED` and `409 EMAIL_TAKEN` carry it in `details` too |
 | `GET /api/v1/staff/me` | staff | Own profile |
 | `GET /api/v1/staff` | owner | Staff list (paginated), active and deactivated members, each with an `active` flag |
 | `POST /api/v1/staff/{id}/deactivate`, `POST /api/v1/staff/{id}/reactivate` | owner | Deactivate (signs them out), or reactivate: same account, role and password; they sign in again. `409 STAFF_ALREADY_ACTIVE` if already active. Inviting a deactivated member's email is refused with `409 STAFF_DEACTIVATED` |
@@ -232,16 +232,17 @@ A few errors add a machine-readable `details` field; it is omitted otherwise. At
 | `GET /api/v1/public/tables/{token}` | public | Restaurant name and table label for the QR landing page (rate-limited per IP) |
 | `GET /api/v1/menu` | staff, diner | The menu as diners see it, cached; items marked orderable or not, no stock counts |
 | `POST`, `GET /api/v1/menu/categories`, `PUT`, `DELETE /api/v1/menu/categories/{id}` | owner | Menu sections (only empty ones can be removed) |
-| `POST`, `GET /api/v1/menu/items`, `GET`, `PUT`, `DELETE /api/v1/menu/items/{id}` | owner | Items (price in paise), with stock |
+| `POST`, `GET /api/v1/menu/items`, `GET`, `PUT`, `DELETE /api/v1/menu/items/{id}` | owner | Items (price in paise), with stock. On `PUT`, `veg` true or false sets the dish type, absent or null leaves it, and `"clearVeg": true` sets it back to not stated (not together with `veg`) |
 | `PUT /api/v1/menu/items/{id}/availability` | owner, kitchen | Switch an item on or off (the only menu change the kitchen can make) |
 | `PUT`, `DELETE /api/v1/menu/items/{id}/stock`, `POST /api/v1/menu/items/{id}/stock/adjust` | owner | Set the stock, stop tracking it, or add/remove portions relative to the current level |
-| `POST /api/v1/menu/import/preview` | owner | Check a CSV menu file (the request body): every error with its row number, and what importing would create or update. Saves nothing |
+| `POST /api/v1/menu/import/preview` | owner | Check a CSV menu file (the request body): every error with its row number, and what importing would create or update. `rows` lists every data row in file order with its values, its `action` (`CREATE`, `UPDATE`, `UNCHANGED`, or null if it has errors) and its own errors. Saves nothing |
 | `POST /api/v1/menu/import` | owner | Import a CSV menu file: all of it in one transaction, or nothing (see "Menu import" below) |
 | `POST /api/v1/diner/session` | diner | Join the table's open session (opens one if needed); repeatable |
 | `GET /api/v1/diner/session` | diner | The diner's session and all of its orders |
 | `POST /api/v1/diner/orders` | diner | Place the cart. Requires `Idempotency-Key` (8–100 of `A-Z a-z 0-9 - _`); a retry returns the original order, or the same error. `409 INSUFFICIENT_STOCK` and `409 ITEMS_UNAVAILABLE` name the items in `details.itemIds` |
 | `POST /api/v1/diner/orders/{id}/cancel` | diner | Cancel your own order before preparation starts |
-| `GET /api/v1/orders?status=…&sessionId=…`, `GET /api/v1/orders/{id}` | staff | Orders (oldest first, paginated); detail with status history |
+| `GET /api/v1/orders?status=…&sessionId=…&from=…&to=…`, `GET /api/v1/orders/{id}` | staff | Orders (oldest first, paginated), optionally placed in a time range (ISO-8601 instants; `from` inclusive, `to` exclusive); detail with status history. Every order has a `number`: 1, 2, 3… per restaurant, in placement order |
+| `GET /api/v1/orders/counts?from=…&to=…` | staff | How many orders of each status were placed in the range: `{from, to, total, byStatus}`, every status listed |
 | `POST /api/v1/orders/{id}/status` | staff | Next state: kitchen ACCEPTED/PREPARING/READY/REJECTED, waiter SERVED/CANCELLED, owner any |
 | `GET /api/v1/table-sessions?status=…`, `/{id}` | staff | Table sessions with their orders |
 | `POST /api/v1/table-sessions/{id}/close` | waiter, owner | Close a session with nothing to pay for |

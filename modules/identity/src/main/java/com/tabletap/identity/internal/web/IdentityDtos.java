@@ -117,7 +117,8 @@ final class IdentityDtos {
         }
     }
 
-    record InvitationPreview(String email, Role role, Instant expiresAt) {
+    /** @param restaurantName the inviting restaurant (null only in the moment before it is known) */
+    record InvitationPreview(String email, Role role, Instant expiresAt, String restaurantName) {
     }
 
     record OtpSentResponse(long expiresInSeconds, long resendAfterSeconds) {

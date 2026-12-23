@@ -1,6 +1,45 @@
 # Phase log
 
-## Phase 6.7: Four backend changes from the design review (awaiting approval)
+## Phase 6.8: Backend changes the frontend needs (awaiting approval)
+
+Requested by the owner after the Phase 7a check found screens that need data the API did not give. Done in the order given, each inside its owning module plus the shared event types. The frontend folder and `.nvmrc` were left as they were and are not in this commit.
+
+### 1. Restaurant name in invitation responses (DR-036)
+- The invitation preview returns `restaurantName`. `410 INVITATION_EXPIRED` (preview and accept) and `409 EMAIL_TAKEN` (accept) carry it in `details`. It is always the inviting restaurant's name.
+- Catalog owns the name and publishes a new `RestaurantNamed` event (outbox) on creation and on rename. Identity keeps a local copy (identity migration V2, its first consumed event, so it also gets a `processed_events` table), recorded at sign-up and then updated from the events; an older name never replaces a newer one. Catalog migration V5 announces existing restaurants. Identity does not read catalog's data.
+- Tests: preview, expired (preview and accept) and email-taken return the right name. When the email belongs to another restaurant's staff, that restaurant's name appears in neither response. A rename reaches the preview. An older event does not replace a newer name, and an unknown restaurant has no name. The migration announces an existing restaurant. The end-to-end test checks a rename through RabbitMQ.
+
+### 2. Order numbers (DR-037)
+- Every order has `number`: 1, 2, 3… per restaurant, in placement order, from a per-restaurant counter row locked in the placement transaction (ordering migration V8). It appears in every order response, as `orderNumber` in `OrderPlaced` and `OrderStatusChanged`, and so in the realtime pushes built from them.
+- V8 numbers existing orders per restaurant by creation time and sets the counters.
+- Tests: numbers are sequential and every response carries them (diner, staff list, staff detail). Two restaurants have independent sequences. 12 concurrent placements get 1 to 12 with no duplicates. A retry with the same key keeps its number and uses none. Both events carry the number, and the realtime pushes too. The backfill is correct with five orders across two restaurants, inserted out of time order. The end-to-end test checks the number in the response and on the kitchen push.
+
+### 3. The CSV preview returns the parsed rows (DR-038)
+- `rows` lists every data row in file order: row number, section, name, description, price in paise, veg, available, stock, `action` (`CREATE`, `UPDATE`, `UNCHANGED`, or null with errors) and the row's errors. `errors`, `summary` and the limits are unchanged.
+- Tests: values and actions for a valid file; create, update and unchanged against an existing menu; rows with errors still appear with the values that could be read and their own errors (bad price and type, wrong field count, duplicate); a dish in another section shows its error on its row; the existing error list is unchanged.
+
+### 4. Clearing a dish's type (DR-039)
+- `PUT /api/v1/menu/items/{id}` takes `"clearVeg": true` to set the type back to not stated. `veg` absent or null still leaves it as it is. Both together get `400 VALIDATION_FAILED`.
+- Tests: set, leave (absent, null, `clearVeg: false`), clear (and the diner menu shows it as not stated), set again, and the refused combination changes nothing.
+
+### 5. Owner orders: time range and counts (DR-040)
+- `GET /api/v1/orders` takes `from` (inclusive) and `to` (exclusive) as ISO-8601 instants, with the existing filters. New `GET /api/v1/orders/counts` returns the count per status for a range, every status listed. Ordering migration V8 adds an index on `(restaurant_id, created_at)`.
+- Tests: the edges (inclusive start, exclusive end, a microsecond either side, open start, open end, no range); the range with the status filter; the counts, which match the range and agree with the list; empty, backward and malformed ranges are refused on both endpoints; another restaurant sees and counts only its own orders; kitchen and waiter may count; diners get 403; no token gets 401.
+
+### Verification
+- `./mvnw clean verify`: 465 tests (up from 442), all passing with no Docker, RabbitMQ or Redis. Exit code 0, counted from every module's `target/surefire-reports`; no module has failsafe reports.
+- The container-tagged tests, run against the RabbitMQ and Redis installed in WSL: RabbitMQ event bus 3, Redis 5, gateway rate limit 1; all pass. `RealPostgresContainerTest` needs Docker and runs in GitHub Actions only, as before.
+- The end-to-end test on the microservices stack passes, twice, with the new steps. No service logged an error. The stack was stopped afterwards.
+
+### Found during verification, and the local repair
+- On the first start after this upgrade, catalog sent its 8 `RestaurantNamed` announcements (migration V5) before identity had created its RabbitMQ queue, because the start script starts every service at once. The broker dropped them, so the local identity copy was empty. The limit is recorded in DR-036, with the general fix, which belongs in the platform layer and is not done here.
+- Local repair: once the queue existed, the V5 statement was run again on the local catalog database. It added 8 more outbox rows; nothing was changed or deleted. Identity then held all 8 names.
+- The order-number backfill was checked on the local ordering database: every order has a number, no restaurant has gaps, and each counter equals its highest number.
+
+### Deviations from the brief
+- None. `RestaurantNamed` joins the event list, and `orderNumber` is added to two existing events without a new version (DR-037).
+
+## Phase 6.7: Four backend changes from the design review (approved 2026-12-23)
 
 Requested by the owner after the design review, done in the order given. Each change stays inside its module, plus the shared event types.
 

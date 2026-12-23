@@ -54,6 +54,45 @@ class MenuTest extends ApiTestBase {
     }
 
     @Test
+    void aDishTypeCanBeSetLeftAsItIsOrClearedOnUpdate() {
+        UUID mains = createCategory(owner, "Mains");
+        UUID dal = createItem(owner, mains, "Dal", 20_000, null);
+        Map<String, Object> base = Map.of("categoryId", mains.toString(), "name", "Dal", "pricePaise", 20_000);
+
+        assertThat(updateDish(dal, base, Map.of("veg", true)).get("veg").asBoolean()).as("set").isTrue();
+        assertThat(updateDish(dal, base, Map.of()).get("veg").asBoolean()).as("absent: unchanged").isTrue();
+        java.util.HashMap<String, Object> explicitNull = new java.util.HashMap<>();
+        explicitNull.put("veg", null);
+        assertThat(updateDish(dal, base, explicitNull).get("veg").asBoolean()).as("null: unchanged, as before")
+                .isTrue();
+        assertThat(updateDish(dal, base, Map.of("clearVeg", false)).get("veg").asBoolean())
+                .as("clearVeg false: unchanged").isTrue();
+        assertThat(updateDish(dal, base, Map.of("clearVeg", true)).get("veg").isNull()).as("cleared").isTrue();
+        assertThat(api.get("/api/v1/menu", owner.accessToken()).body().get("categories").get(0).get("items").get(0)
+                .get("veg").isNull()).as("the menu shows it as not stated").isTrue();
+        assertThat(updateDish(dal, base, Map.of("veg", false)).get("veg").asBoolean()).as("set again").isFalse();
+
+        TestApi.Response both = api.put("/api/v1/menu/items/" + dal, with(base, Map.of("veg", true, "clearVeg", true)),
+                owner.accessToken());
+        assertThat(both.status()).isEqualTo(400);
+        assertThat(both.error()).isEqualTo("VALIDATION_FAILED");
+        assertThat(updateDish(dal, base, Map.of()).get("veg").asBoolean()).as("a refused update changes nothing")
+                .isFalse();
+    }
+
+    private JsonNode updateDish(UUID item, Map<String, Object> base, Map<String, Object> extra) {
+        TestApi.Response updated = api.put("/api/v1/menu/items/" + item, with(base, extra), owner.accessToken());
+        assertThat(updated.status()).as(updated.body().toString()).isEqualTo(200);
+        return updated.body();
+    }
+
+    private static Map<String, Object> with(Map<String, Object> base, Map<String, Object> extra) {
+        java.util.HashMap<String, Object> body = new java.util.HashMap<>(base);
+        body.putAll(extra);
+        return body;
+    }
+
+    @Test
     void theMenuIsCachedAndEveryChangeIsVisibleImmediately() {
         UUID mains = createCategory(owner, "Mains");
         UUID dal = createItem(owner, mains, "Dal", 20_000, null);

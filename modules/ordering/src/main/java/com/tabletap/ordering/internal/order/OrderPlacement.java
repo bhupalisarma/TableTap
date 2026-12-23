@@ -65,11 +65,14 @@ public class OrderPlacement {
     private final OrderRepository orders;
     private final EntityManager entityManager;
     private final OrderEvents events;
+    private final OrderNumbers numbers;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     OrderPlacement(TableSessions sessions, IdempotencyKeys keys, StockReservations stock, OrderRepository orders,
-            EntityManager entityManager, OrderEvents events, PlatformTransactionManager transactionManager, Clock clock) {
+            EntityManager entityManager, OrderEvents events, OrderNumbers numbers,
+            PlatformTransactionManager transactionManager, Clock clock) {
+        this.numbers = numbers;
         this.sessions = sessions;
         this.keys = keys;
         this.stock = stock;
@@ -135,7 +138,8 @@ public class OrderPlacement {
                 return Recorded.LOST_RACE;
             }
             Instant now = clock.instant();
-            Order order = new Order(orderId, restaurant, seat.session().id(), seat.sessionDinerId(), seat.dinerId(),
+            // Taken last, just before the insert: the counter row stays locked only for the rest of this transaction.
+            Order order = new Order(orderId, numbers.next(restaurant), restaurant, seat.session().id(), seat.sessionDinerId(), seat.dinerId(),
                     items(lines, reserved), now);
             entityManager.persist(order);
             entityManager.persist(new OrderStatusChange(restaurant.value(), orderId, null, OrderStatus.PLACED,

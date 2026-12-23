@@ -100,6 +100,17 @@ class MicroservicesFlowTest {
         String restaurantId = signup.body().get("user").get("restaurantId").asString();
         await().atMost(ASYNC).until(() -> api.get("/api/v1/restaurant", owner).status() == 200);
 
+        // A staff invitation names the restaurant; a rename reaches it through catalog's RestaurantNamed event
+        // (catalog -> RabbitMQ -> identity's local copy of names)
+        String cookEmail = "cook-" + UUID.randomUUID() + "@example.com";
+        assertThat(api.post("/api/v1/staff/invitations", Map.of("email", cookEmail, "role", "KITCHEN"), owner)
+                .status()).isEqualTo(201);
+        String inviteToken = await().atMost(ASYNC).until(() -> inviteTokenFor(cookEmail), t -> t != null);
+        assertThat(api.put("/api/v1/restaurant", Map.of("name", "Spice Route Kitchen"), owner).status())
+                .isEqualTo(200);
+        await().atMost(ASYNC).until(() -> "Spice Route Kitchen".equals(api.post("/api/v1/auth/invitations/preview",
+                Map.of("token", inviteToken), null).text("restaurantName")));
+
         // Menu and table (catalog)
         TestApi.Response table = api.post("/api/v1/tables", Map.of("label", "T1"), owner);
         assertThat(table.status()).as(table.body().toString()).isEqualTo(201);
@@ -137,8 +148,10 @@ class MicroservicesFlowTest {
                 Map.of("lines", List.of(Map.of("itemId", itemId, "quantity", 2))), diner, Map.of("Idempotency-Key", key));
         assertThat(placed.status()).as(placed.body().toString()).isEqualTo(201);
         String orderId = placed.text("id");
+        assertThat(placed.body().get("number").asLong()).as("the restaurant's first order").isEqualTo(1);
         JsonNode onKitchen = StompTestClient.next(kitchen, "ORDER_PLACED", ASYNC.toMillis());
         assertThat(onKitchen.toString()).contains(orderId);
+        assertThat(onKitchen.get("data").get("orderNumber").asLong()).isEqualTo(1);
         assertThat(api.post("/api/v1/diner/orders", Map.of("lines", List.of(Map.of("itemId", itemId, "quantity", 2))),
                 diner, Map.of("Idempotency-Key", key)).text("id")).as("same key, same order").isEqualTo(orderId);
         await().atMost(ASYNC).untilAsserted(() -> assertThat(stockOf(owner, itemId)).isEqualTo(3));
@@ -200,6 +213,19 @@ class MicroservicesFlowTest {
         }
         Matcher code = Pattern.compile("code is (\\d{6})").matcher(log.substring(to));
         return code.find() ? code.group(1) : null;
+    }
+
+    private String inviteTokenFor(String email) throws IOException {
+        if (!Files.exists(notificationLog)) {
+            return null;
+        }
+        String log = Files.readString(notificationLog);
+        int to = log.lastIndexOf("To: " + email);
+        if (to < 0) {
+            return null;
+        }
+        Matcher token = Pattern.compile("/invite#([A-Za-z0-9_-]+)").matcher(log.substring(to));
+        return token.find() ? token.group(1) : null;
     }
 
     private static String env(String name, String fallback) {

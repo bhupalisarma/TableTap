@@ -35,12 +35,15 @@ public class StaffService {
     private final RefreshTokenService refreshTokens;
     private final AccessTokenIssuer accessTokens;
     private final ModuleOutbox outbox;
+    private final RestaurantNames restaurantNames;
     private final Clock clock;
     /** Compared against when the email is unknown, so response time does not reveal which emails exist. */
     private final String dummyHash;
 
     public StaffService(StaffUserRepository staff, PasswordEncoder passwordEncoder, RefreshTokenService refreshTokens,
-            AccessTokenIssuer accessTokens, @Qualifier("identityOutbox") ModuleOutbox identityOutbox, Clock clock) {
+            AccessTokenIssuer accessTokens, @Qualifier("identityOutbox") ModuleOutbox identityOutbox,
+            RestaurantNames restaurantNames, Clock clock) {
+        this.restaurantNames = restaurantNames;
         this.staff = staff;
         this.passwordEncoder = passwordEncoder;
         this.refreshTokens = refreshTokens;
@@ -64,6 +67,7 @@ public class StaffService {
         StaffUser owner = create(new StaffUser(restaurantId, normalized, passwordEncoder.encode(password),
                 displayName.trim(), Role.OWNER, clock.instant()));
         outbox.append(EventEnvelope.of(restaurantId, new RestaurantRegistered(restaurantName.trim(), owner.id()), clock));
+        restaurantNames.recordAtSignUp(restaurantId.value(), restaurantName.trim());
         return startSession(owner);
     }
 

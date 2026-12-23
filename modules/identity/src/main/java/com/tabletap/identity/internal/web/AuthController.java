@@ -82,7 +82,8 @@ class AuthController {
     InvitationPreview previewInvitation(@Valid @RequestBody InvitationTokenRequest request, HttpServletRequest http) {
         rateLimiter.enforce(limits.get(IdentityRateLimits.INVITATION_PER_IP), ClientIp.of(http));
         var invitation = invitations.preview(request.token());
-        return new InvitationPreview(invitation.email(), invitation.role(), invitation.expiresAt());
+        return new InvitationPreview(invitation.email(), invitation.role(), invitation.expiresAt(),
+                invitations.restaurantName(invitation));
     }
 
     @Operation(summary = "Accept a staff invitation: creates the account and signs in")

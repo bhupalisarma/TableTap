@@ -2,10 +2,14 @@ package com.tabletap.catalog.internal.restaurant;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.tabletap.catalog.internal.CatalogErrors;
+import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.catalog.RestaurantNamed;
+import com.tabletap.common.persistence.outbox.ModuleOutbox;
 import com.tabletap.common.tenant.RestaurantId;
 
 @Service
@@ -13,11 +17,14 @@ public class RestaurantService {
 
     private final RestaurantRepository restaurants;
     private final MenuVersions menuVersions;
+    private final ModuleOutbox outbox;
     private final Clock clock;
 
-    RestaurantService(RestaurantRepository restaurants, MenuVersions menuVersions, Clock clock) {
+    RestaurantService(RestaurantRepository restaurants, MenuVersions menuVersions,
+            @Qualifier("catalogOutbox") ModuleOutbox catalogOutbox, Clock clock) {
         this.restaurants = restaurants;
         this.menuVersions = menuVersions;
+        this.outbox = catalogOutbox;
         this.clock = clock;
     }
 
@@ -42,6 +49,9 @@ public class RestaurantService {
         Restaurant restaurant = restaurants.findById(restaurantId.value()).orElseThrow(CatalogErrors::restaurantNotReady);
         restaurant.rename(name.strip(), clock.instant());
         menuVersions.increment(restaurantId); // the menu shows the restaurant's name
+        // Same transaction (outbox); the version is read under the row lock the increment took (DR-036).
+        outbox.append(EventEnvelope.of(restaurantId,
+                new RestaurantNamed(name.strip(), menuVersions.current(restaurantId)), clock));
         return restaurant;
     }
 }

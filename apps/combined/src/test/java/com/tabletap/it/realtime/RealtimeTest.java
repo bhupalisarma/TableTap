@@ -98,6 +98,7 @@ class RealtimeTest extends ApiTestBase {
         assertThat(placed.get("eventId").asString()).isNotBlank();
         assertThat(placed.get("data").get("orderId").asString()).isEqualTo(orderId);
         assertThat(placed.get("data").get("tableLabel").asString()).isEqualTo("T3");
+        assertThat(placed.get("data").get("orderNumber").asLong()).as("the order's number").isEqualTo(1);
         assertThat(placed.get("data").get("lines").get(0).get("name").asString()).isEqualTo("Dal");
         assertThat(next(waiterFeed, "ORDER_PLACED", WAIT)).isNotNull();
         assertThat(next(tableFeed, "ORDER_PLACED", WAIT)).isNotNull();
@@ -108,6 +109,7 @@ class RealtimeTest extends ApiTestBase {
             assertThat(changed).isNotNull();
             assertThat(changed.get("data").get("from").asString()).isEqualTo("PLACED");
             assertThat(changed.get("data").get("to").asString()).isEqualTo("ACCEPTED");
+            assertThat(changed.get("data").get("orderNumber").asLong()).isEqualTo(1);
         }
     }
 
@@ -164,7 +166,7 @@ class RealtimeTest extends ApiTestBase {
     @Test
     void aRedeliveredEventIsPushedOnce() {
         BlockingQueue<JsonNode> feed = listen(kitchen.accessToken(), kitchenTopic());
-        var event = EventEnvelope.of(owner.restaurantId(), new OrderPlaced(UUID.randomUUID(), UUID.randomUUID(),
+        var event = EventEnvelope.of(owner.restaurantId(), new OrderPlaced(UUID.randomUUID(), 1L, UUID.randomUUID(),
                 table.id(), "T3", List.of(), 0), Clock.systemUTC());
 
         pushOrderPlaced.handle(event);

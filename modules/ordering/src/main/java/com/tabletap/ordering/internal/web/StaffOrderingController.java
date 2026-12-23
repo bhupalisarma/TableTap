@@ -1,5 +1,7 @@
 package com.tabletap.ordering.internal.web;
 
+import java.time.Instant;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -23,6 +25,7 @@ import com.tabletap.common.web.PageResponse;
 import com.tabletap.ordering.internal.order.OrderService;
 import com.tabletap.ordering.internal.session.TableSession;
 import com.tabletap.ordering.internal.session.TableSessions;
+import com.tabletap.ordering.internal.web.OrderingDtos.OrderCounts;
 import com.tabletap.ordering.internal.web.OrderingDtos.OrderView;
 import com.tabletap.ordering.internal.web.OrderingDtos.SessionDetailView;
 import com.tabletap.ordering.internal.web.OrderingDtos.SessionView;
@@ -47,12 +50,24 @@ class StaffOrderingController {
         this.currentUser = currentUser;
     }
 
-    @Operation(summary = "Orders, oldest first; filter by status (repeatable) and table session")
+    @Operation(summary = "Orders, oldest first; filter by status (repeatable), table session, and placement time "
+            + "(from inclusive, to exclusive; ISO-8601 instants)")
     @GetMapping("/api/v1/orders")
     PageResponse<OrderView> list(@RequestParam(required = false) Set<OrderStatus> status,
             @RequestParam(required = false) UUID sessionId,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to,
             @PageableDefault(size = 50, sort = "createdAt", direction = Sort.Direction.ASC) Pageable pageable) {
-        return PageResponse.of(orders.search(restaurant(), status, sessionId, pageable), OrderView::forStaff);
+        return PageResponse.of(orders.search(restaurant(), status, sessionId, from, to, pageable),
+                OrderView::forStaff);
+    }
+
+    @Operation(summary = "How many orders of each status were placed in a time range (from inclusive, to exclusive; "
+            + "ISO-8601 instants). Every status is listed, zero if none")
+    @GetMapping("/api/v1/orders/counts")
+    OrderCounts counts(@RequestParam(required = false) Instant from, @RequestParam(required = false) Instant to) {
+        Map<OrderStatus, Long> byStatus = orders.countByStatus(restaurant(), from, to);
+        return new OrderCounts(from, to, byStatus.values().stream().mapToLong(Long::longValue).sum(), byStatus);
     }
 
     @Operation(summary = "One order with its full status history")
