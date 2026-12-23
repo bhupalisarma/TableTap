@@ -55,6 +55,12 @@ const MESSAGES: Record<string, string> = {
   SPLIT_CHANGED: "Someone at the table changed the split. Here's the latest.",
   INVALID_SPLIT: "That split doesn't add up. Check it and try again.",
   RESTAURANT_NOT_READY: "Your restaurant is still being set up. Try again in a moment.",
+  MENU_IMPORT_INVALID: "Some rows need fixing. Fix them in your file, then choose it again.",
+  VALIDATION_FAILED: "Some details aren't right. Check them and try again.",
+  WAITER_CALL_NOT_OPEN: "Someone already answered this call.",
+  ORDER_IN_PROGRESS: "This order is already with the kitchen, so it can't be cancelled.",
+  PAYLOAD_TOO_LARGE: "This file is too big. Keep it under 256 KB and 500 rows.",
+  IDEMPOTENCY_KEY_REUSED: "This order was already sent with different dishes. Check your order and try again.",
 };
 
 /** The message to show for an error: its own wording if it has one, otherwise the one calm message. */

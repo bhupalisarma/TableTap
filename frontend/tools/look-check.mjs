@@ -31,13 +31,14 @@ async function artboard(designFile) {
 }
 
 /** Answers /api requests from the screen's stubs: [method, path regex, status, body, headers?]. */
-async function stub(page, stubs) {
+async function stub(page, stubs, context) {
   await page.route(/\/api\/v1\//, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname + url.search;
-    for (const [method, pattern, status, body, headers] of stubs) {
+    for (let [method, pattern, status, body, headers] of stubs) {
       if (request.method() === method && pattern.test(path)) {
+        if (typeof body === "function") body = await body(context);
         const isBlob = body instanceof Buffer;
         return route.fulfill({
           status,
@@ -49,6 +50,37 @@ async function stub(page, stubs) {
     console.warn(`  unstubbed ${request.method()} ${path}`);
     return route.fulfill({ status: 500, contentType: "application/json",
       body: JSON.stringify({ error: "INTERNAL_ERROR", message: "unstubbed in look check" }) });
+  });
+}
+
+/**
+ * Answers the app's WebSocket (/ws) with a tiny STOMP server: it accepts the connection and, when a topic is
+ * subscribed, sends the screen's `pushes` for it. With `ws: "drop"` every connection is closed at once, so the
+ * app shows its connection-lost banner.
+ */
+async function fakeStomp(page, screen) {
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    if (screen.ws === "drop") {
+      ws.close();
+      return;
+    }
+    ws.onMessage((raw) => {
+      for (const frame of String(raw).split("\0")) {
+        const [head] = frame.split("\n\n");
+        const lines = head.split("\n").filter(Boolean);
+        const command = lines[0];
+        const header = (name) => lines.find((l) => l.startsWith(name + ":"))?.slice(name.length + 1);
+        if (command === "CONNECT" || command === "STOMP") {
+          ws.send("CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0");
+        } else if (command === "SUBSCRIBE") {
+          const destination = header("destination");
+          for (const push of (screen.pushes ?? []).filter(([d]) => d.test(destination)).map(([, p]) => p)) {
+            setTimeout(() => ws.send(`MESSAGE\ndestination:${destination}\nsubscription:${header("id")}\n`
+              + `message-id:${Math.random()}\ncontent-type:application/json\n\n${JSON.stringify(push)}\0`), 100);
+          }
+        }
+      }
+    });
   });
 }
 
@@ -66,14 +98,16 @@ try {
     const designPng = await designPage.screenshot();
     await designPage.close();
 
-    const context = await browser.newContext({ viewport: size });
+    const context = await browser.newContext({ viewport: size, colorScheme: screen.colorScheme ?? "light",
+      timezoneId: "Asia/Kolkata" });
     const page = await context.newPage();
+    await fakeStomp(page, screen);
     if (screen.session) {
       await page.addInitScript((s) => {
         for (const [k, v] of Object.entries(s)) sessionStorage.setItem(k, v);
       }, screen.session);
     }
-    await stub(page, screen.stubs ?? []);
+    await stub(page, screen.stubs ?? [], { browser, designRoot });
     await page.goto(app + screen.path);
     if (screen.steps) await screen.steps(page);
     await page.evaluate(() => document.fonts.ready);

@@ -18,6 +18,19 @@ Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md
   - Inline errors appear above the submit button.
   - When the resend countdown ends, the code screen offers "Resend code".
 
+### 7b. Diner
+- **Screens:** menu (light and dark), review order, order status with call waiter, bill (whole table, split equally, split by items), and the diner problem screens: dish sold out while ordering (04), waiter call limit (05), connection lost (06), QR no longer works (07), plus "Bill paid. Thanks for coming!" when the table closes.
+- **Joining:** the menu area joins the table's open session once (`POST /api/v1/diner/session`), then reads the session, menu, open waiter call and bill. A 401 clears the diner session and returns to sign-in, and `TABLE_ACCESS_REVOKED` shows the QR problem screen.
+- **Cart:** kept per table in `sessionStorage`, so a reload keeps it. Up to 20 of a dish, and one note per dish line (200 characters), sent with that line.
+- **Ordering:** a new idempotency key for each order attempt, reused when the same cart is sent again after a failure; a new key once the cart changes or the order succeeds. `INSUFFICIENT_STOCK` and `ITEMS_UNAVAILABLE` name the dishes from `details.itemIds`.
+- **Live updates:** order changes, waiter calls, the bill request, split changes (applied from the push when it is newer, otherwise re-fetched) and bill paid on the table topic; availability on the menu topic. After every reconnect the screens re-fetch.
+- **Call waiter:** `RATE_LIMITED` shows the countdown from `Retry-After`. "A waiter is coming" appears when a waiter acknowledges; as accepted, it is not restored after a reload.
+- **Bill:** splits are sent with the bill's version. On `SPLIT_CHANGED` the latest split is shown with a short message.
+- **Realtime change:** the client now tells screens to re-fetch after every connect, the first included, and shows "reconnecting" when the first connect fails too (it used to stay "connecting", so the connection-lost banner never showed).
+- **Look check:** 10 screens compared at their artboard size. Fixed: a round header button was 2 px taller (border-box), and the connection-lost banner did not appear (above). No visible differences remain.
+- **Tests:** 34 unit tests (21 new: cart, split state, order progress and labels).
+- **Choices where the design is silent:** the menu's dark mode follows the phone's setting, as no switch is drawn; "A waiter has been called." and the call cooldown banners use the drawn banner style; "The waiter has been asked" replaces the bill button once asked; an empty bill says "Nothing to pay for yet."
+
 ## Phase 6.8: Backend changes the frontend needs (approved 2026-12-23)
 
 Requested by the owner after the Phase 7a check found screens that need data the API did not give. Done in the order given, each inside its owning module plus the shared event types. The frontend folder and `.nvmrc` were left as they were and are not in this commit.

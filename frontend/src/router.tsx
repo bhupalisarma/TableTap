@@ -3,7 +3,12 @@ import { RequireStaff } from "./components/RequireStaff";
 import { Quiet } from "./components/Quiet";
 import { useAuth } from "./lib/auth";
 import { homeFor } from "./lib/roles";
+import { BillScreen } from "./screens/diner/BillScreen";
+import { DinerArea } from "./screens/diner/DinerArea";
+import { DinerMenu } from "./screens/diner/DinerMenu";
 import { DinerSignIn } from "./screens/diner/DinerSignIn";
+import { OrderStatusScreen } from "./screens/diner/OrderStatus";
+import { ReviewOrder } from "./screens/diner/ReviewOrder";
 import { AcceptInvite } from "./screens/staff/AcceptInvite";
 import { SignIn } from "./screens/staff/SignIn";
 import { SignUp } from "./screens/staff/SignUp";
@@ -25,8 +30,22 @@ export const router = createBrowserRouter([
   { path: "/login", element: <SignIn /> },
   { path: "/signup", element: <SignUp /> },
   { path: "/invite", element: <AcceptInvite /> },
-  { path: "/t/:tableToken", element: <DinerSignIn /> },
-  { path: "/t/:tableToken/*", element: later("The diner screens") },
+  {
+    path: "/t/:tableToken",
+    children: [
+      { index: true, element: <DinerSignIn /> },
+      {
+        element: <DinerArea />,
+        children: [
+          { path: "menu", element: <DinerMenu /> },
+          { path: "order", element: <ReviewOrder /> },
+          { path: "orders", element: <OrderStatusScreen /> },
+          { path: "bill", element: <BillScreen /> },
+        ],
+      },
+      { path: "*", element: <Navigate to="menu" replace /> },
+    ],
+  },
   { path: "/kitchen", element: staff(later("The kitchen display")) },
   { path: "/waiter/*", element: staff(later("The waiter screens")) },
   { path: "/owner/*", element: staff(later("The owner screens")) },

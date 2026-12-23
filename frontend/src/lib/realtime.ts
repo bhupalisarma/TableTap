@@ -25,7 +25,6 @@ class Realtime {
   private identity: string | null = null;
   private subs = new Map<number, Subscription>();
   private nextId = 1;
-  private connectedOnce = false;
   private state: ConnectionState = "idle";
   private stateListeners = new Set<(state: ConnectionState) => void>();
   private resyncListeners = new Set<() => void>();
@@ -42,7 +41,6 @@ class Realtime {
     }
     this.stop();
     this.identity = identity;
-    this.connectedOnce = false;
     const client = new Client({
       brokerURL: webSocketUrl(),
       reconnectDelay: RECONNECT_DELAY_MS,
@@ -54,17 +52,16 @@ class Realtime {
       },
       onConnect: () => {
         this.subs.forEach((sub) => this.attach(sub));
-        const wasReconnect = this.connectedOnce;
-        this.connectedOnce = true;
         this.setState("connected");
-        if (wasReconnect) {
-          this.resyncListeners.forEach((l) => l());
-        }
+        // Every connect, the first included: anything sent between the screen's first load and the subscription
+        // (or while offline) is fetched again.
+        this.resyncListeners.forEach((l) => l());
       },
       onWebSocketClose: () => {
         this.subs.forEach((sub) => (sub.stomp = null));
         if (this.client === client && client.active) {
-          this.setState(this.connectedOnce ? "reconnecting" : "connecting");
+          // Also when the first attempt fails: the screen gets no live updates until it connects.
+          this.setState("reconnecting");
         }
       },
       onStompError: (frame: IFrame) => this.handleError(frame),
