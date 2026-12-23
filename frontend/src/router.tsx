@@ -1,4 +1,11 @@
-import { createBrowserRouter, Navigate } from "react-router";
+import { createBrowserRouter, Navigate, Outlet } from "react-router";
+import { OwnerLayout } from "./components/OwnerLayout";
+import { DishForm } from "./screens/owner/DishForm";
+import { MenuImport } from "./screens/owner/MenuImport";
+import { OwnerMenu } from "./screens/owner/OwnerMenu";
+import { OwnerOrders } from "./screens/owner/OwnerOrders";
+import { OwnerStaff } from "./screens/owner/OwnerStaff";
+import { OwnerTables } from "./screens/owner/OwnerTables";
 import { RequireStaff } from "./components/RequireStaff";
 import { Quiet } from "./components/Quiet";
 import { useAuth } from "./lib/auth";
@@ -25,7 +32,6 @@ function Home() {
 }
 
 const staff = (element: React.ReactNode) => <RequireStaff>{element}</RequireStaff>;
-const later = (what: string) => <Quiet>{`${what} comes in a later part of Phase 7.`}</Quiet>;
 
 // Routes from docs/ui/UI-SPEC.md section 2.
 export const router = createBrowserRouter([
@@ -53,6 +59,20 @@ export const router = createBrowserRouter([
   { path: "/waiter", element: staff(<WaiterTables />) },
   { path: "/waiter/tables/:tableId", element: staff(<TableDetail />) },
   { path: "/waiter/*", element: <Navigate to="/waiter" replace /> },
-  { path: "/owner/*", element: staff(later("The owner screens")) },
+  {
+    path: "/owner",
+    element: staff(<OwnerLayout><Outlet /></OwnerLayout>),
+    children: [
+      { index: true, element: <Navigate to="orders" replace /> },
+      { path: "orders", element: <OwnerOrders /> },
+      { path: "menu", element: <OwnerMenu /> },
+      { path: "menu/import", element: <MenuImport /> },
+      { path: "menu/new", element: <DishForm /> },
+      { path: "menu/:itemId", element: <DishForm /> },
+      { path: "tables", element: <OwnerTables /> },
+      { path: "staff", element: <OwnerStaff /> },
+      { path: "*", element: <Navigate to="orders" replace /> },
+    ],
+  },
   { path: "*", element: <Navigate to="/" replace /> },
 ]);

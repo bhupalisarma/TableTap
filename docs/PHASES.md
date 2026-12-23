@@ -39,6 +39,18 @@ Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md
 - **Tests:** 39 unit tests (5 new: kitchen columns and actions, ages, table tile states and priority).
 - **Choices where the design is silent:** the "Served" and "Seated" tile states use the drawn tile style; the first new order on the kitchen display is highlighted.
 
+### 7d. Owner
+- **Orders:** today's orders (from the browser's midnight to the next), newest first, with the count per status from `/api/v1/orders/counts` as filter chips, and "Show more" past 50. Refreshes on kitchen pushes.
+- **Menu:** sections with dish counts and "+ Section", the dish table with the availability switch (live for diners), type, stock and Edit.
+- **Add or edit dish:** name, description, section, price, type (Veg, Non-veg, Not stated; choosing "Not stated" on a typed dish sends `clearVeg`), availability and stock (empty stops tracking). An edit saves details, then availability, then stock, as separate requests.
+- **CSV import:** preview with every row from the server, cells with errors in red and the row's first error as its status, the import button disabled until the file is fixed, and the import-done summary. "Download sample CSV" serves the copy of `scripts/demo/cafe-aroma-menu.csv` added to `frontend/public/` in 7a.
+- **Tables and QR codes:** QR images are fetched from the backend with the access token and shown from memory; Download PNG, Rotate code and Remove table each confirm first. A seated table cannot be removed. Add table names the new table.
+- **Staff:** invite kitchen or waiter by email, the team and pending or expired invites in one table, resend, revoke, deactivate and reactivate.
+- **Error wording added** for `MENU_IMPORT_INVALID`, `VALIDATION_FAILED`, `WAITER_CALL_NOT_OPEN`, `ORDER_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED` and `PAYLOAD_TOO_LARGE`, all checked against the backend.
+- **Look check:** 7 screens. Fixed: the "Import CSV" outline button was 2 px short, the "Sold out" label sat 6 px high, and "Choose another file" lacked its underline. No visible differences remain.
+- **Tests:** 45 unit tests (6 new: today's range, rupee and stock parsing, the import wording).
+- **Choices where the design is silent:** the CSV screen before a file is chosen, the "+ Section" form, the "Add table" form, and "Show more" use the drawn styles. The orders screen shows today only, as no date picker is drawn. A CSV cell that could not be read (for example a type of "nv") shows "—", because the preview returns the parsed value, not the raw text.
+
 ## Phase 6.8: Backend changes the frontend needs (approved 2026-12-23)
 
 Requested by the owner after the Phase 7a check found screens that need data the API did not give. Done in the order given, each inside its owning module plus the shared event types. The frontend folder and `.nvmrc` were left as they were and are not in this commit.
