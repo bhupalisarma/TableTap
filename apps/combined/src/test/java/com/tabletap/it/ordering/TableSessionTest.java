@@ -2,18 +2,27 @@ package com.tabletap.it.ordering;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.EventHandler;
+import com.tabletap.common.events.catalog.TableTokenRotated;
 
 import com.tabletap.it.support.ApiTestBase;
 import com.tabletap.it.support.Concurrently;
 import com.tabletap.it.support.TestApi;
 
 class TableSessionTest extends ApiTestBase {
+
+    @Autowired
+    private List<EventHandler<?>> handlers;
 
     private Staff owner;
     private Table table;
@@ -92,6 +101,7 @@ class TableSessionTest extends ApiTestBase {
 
         TestApi.Response rotated = api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(),
                 owner.accessToken());
+        awaitTableChangeProcessed(table.id(), 2, false);
 
         TestApi.Response order = placeOrder(diner, newKey(), List.of(line(dal, 1)));
         assertThat(order.status()).isEqualTo(403);
@@ -106,10 +116,45 @@ class TableSessionTest extends ApiTestBase {
     }
 
     @Test
+    void accessIsCheckedAgainstOrderingsOwnCopyOfTheTokenGeneration() {
+        String diner = seatDiner(table);
+        assertThat(placeOrder(diner, newKey(), List.of(line(dal, 1))).status()).isEqualTo(201);
+
+        // As if a TableTokenRotated event had arrived, with catalog left unchanged: ordering alone decides.
+        jdbc.update("""
+                insert into ordering.table_token_generations (table_id, restaurant_id, token_generation, updated_at)
+                values (?, ?, 2, now())""", table.id(), owner.restaurantId().value());
+
+        assertThat(placeOrder(diner, newKey(), List.of(line(dal, 1))).error()).isEqualTo("TABLE_ACCESS_REVOKED");
+        assertThat(api.get("/api/v1/diner/session", diner).error()).isEqualTo("TABLE_ACCESS_REVOKED");
+    }
+
+    @Test
+    void anOlderTokenEventArrivingLateNeverRestoresAccess() {
+        String diner = seatDiner(table);
+        api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(), owner.accessToken());
+        api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(), owner.accessToken());
+        awaitTableChangeProcessed(table.id(), 3, false);
+
+        // A stale generation-2 event, delivered late to ordering's real handler, must not lower the generation.
+        EventHandler<?> handler = handlers.stream()
+                .filter(h -> h.consumerName().equals("ordering.table-token-rotated")).findFirst().orElseThrow();
+        @SuppressWarnings("unchecked")
+        EventHandler<TableTokenRotated> rotated = (EventHandler<TableTokenRotated>) handler;
+        rotated.handle(EventEnvelope.of(owner.restaurantId(),
+                new TableTokenRotated(table.id(), 2, TableTokenRotated.Reason.ROTATED), Clock.systemUTC()));
+
+        assertThat(jdbc.queryForObject("select token_generation from ordering.table_token_generations where table_id = ?",
+                Long.class, table.id())).isEqualTo(3L);
+        assertThat(api.get("/api/v1/diner/session", diner).error()).isEqualTo("TABLE_ACCESS_REVOKED");
+    }
+
+    @Test
     void removingTheTableRevokesItsDiners() {
         String diner = seatDiner(table);
 
         api.delete("/api/v1/tables/" + table.id(), owner.accessToken());
+        awaitTableChangeProcessed(table.id(), 1, true);
 
         assertThat(placeOrder(diner, newKey(), List.of(line(dal, 1))).error()).isEqualTo("TABLE_ACCESS_REVOKED");
     }

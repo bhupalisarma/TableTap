@@ -16,7 +16,6 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
-import com.tabletap.catalog.api.TableDirectory;
 import com.tabletap.common.config.TabletapProperties;
 import com.tabletap.common.security.PublicEndpoints;
 
@@ -33,9 +32,9 @@ class WebSocketConfiguration implements WebSocketMessageBrokerConfigurer {
     private final TabletapProperties properties;
     private final StompSecurity security;
 
-    WebSocketConfiguration(TabletapProperties properties, JwtDecoder jwtDecoder, TableDirectory tables, Clock clock) {
+    WebSocketConfiguration(TabletapProperties properties, JwtDecoder jwtDecoder, TableTokenGenerations generations, Clock clock) {
         this.properties = properties;
-        this.security = new StompSecurity(jwtDecoder, tables, clock);
+        this.security = new StompSecurity(jwtDecoder, generations, clock);
     }
 
     @Bean

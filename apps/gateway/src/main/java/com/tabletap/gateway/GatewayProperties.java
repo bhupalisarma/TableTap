@@ -23,7 +23,8 @@ public record GatewayProperties(@NotBlank String jwksUrl, @NotBlank String jwtIs
         @DefaultValue("tabletap:") @NotBlank String keyPrefix, @NotNull @Valid RateLimit rateLimit) {
 
     public GatewayProperties {
-        rateLimit = rateLimit == null ? new RateLimit(300, Duration.ofMinutes(1), Duration.ofSeconds(1)) : rateLimit;
+        rateLimit = rateLimit == null
+                ? new RateLimit(300, Duration.ofMinutes(1), Duration.ofSeconds(1), Duration.ofSeconds(5)) : rateLimit;
     }
 
     /**
@@ -31,9 +32,10 @@ public record GatewayProperties(@NotBlank String jwksUrl, @NotBlank String jwtIs
      *
      * @param capacity requests per period per client IP
      * @param period   refill period
-     * @param timeout  longest wait for Redis before letting the request through
+     * @param timeout  longest wait for Redis before using this instance's in-memory limit
+     * @param redisRetryAfter after Redis fails, how long to use only the in-memory limit before trying it again
      */
     public record RateLimit(@DefaultValue("300") @Min(1) int capacity, @DefaultValue("1m") @NotNull Duration period,
-            @DefaultValue("1s") @NotNull Duration timeout) {
+            @DefaultValue("1s") @NotNull Duration timeout, @DefaultValue("5s") @NotNull Duration redisRetryAfter) {
     }
 }

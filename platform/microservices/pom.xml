@@ -21,6 +21,12 @@
             <groupId>com.tabletap</groupId>
             <artifactId>common</artifactId>
         </dependency>
+        <!-- Only InMemoryRateLimiter, the per-instance fallback while Redis is down. Its mode configuration
+             is active only in combined mode. -->
+        <dependency>
+            <groupId>com.tabletap</groupId>
+            <artifactId>platform-inmemory</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-rabbitmq</artifactId>

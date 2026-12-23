@@ -29,7 +29,7 @@ public record MicroservicesProperties(@NotNull @Valid Events events, @NotNull @V
     public MicroservicesProperties {
         events = events == null ? new Events("tabletap.events", 4, Duration.ofMillis(500), 2.0, Duration.ofSeconds(10), 2,
                 Duration.ofSeconds(5)) : events;
-        redis = redis == null ? new Redis("tabletap:", Duration.ofSeconds(1)) : redis;
+        redis = redis == null ? new Redis("tabletap:", Duration.ofSeconds(1), Duration.ofSeconds(5)) : redis;
         caches = caches == null ? Map.of() : Map.copyOf(caches);
     }
 
@@ -54,10 +54,13 @@ public record MicroservicesProperties(@NotNull @Valid Events events, @NotNull @V
 
     /**
      * @param keyPrefix       prefix of every key and channel, so one Redis can be shared safely
-     * @param rateLimitTimeout longest wait for Redis on a rate-limit check before letting the request through
+     * @param rateLimitTimeout longest wait for Redis on a rate-limit check before using the in-memory limits
+     * @param rateLimitRedisRetryAfter after Redis fails a rate-limit check, how long to use only the in-memory
+     *                                 limits before trying Redis again
      */
     public record Redis(@DefaultValue("tabletap:") @NotBlank String keyPrefix,
-            @DefaultValue("1s") @NotNull Duration rateLimitTimeout) {
+            @DefaultValue("1s") @NotNull Duration rateLimitTimeout,
+            @DefaultValue("5s") @NotNull Duration rateLimitRedisRetryAfter) {
     }
 
     /** @param ttl how long an entry lives */

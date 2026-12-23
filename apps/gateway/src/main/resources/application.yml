@@ -12,7 +12,8 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      timeout: 1s
+      timeout: 1s            # then this instance enforces the limit in memory
+      redis-retry-after: 5s  # how long before Redis is tried again after a failure
       connect-timeout: 2s
   cloud:
     gateway:

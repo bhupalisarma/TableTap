@@ -200,6 +200,18 @@ class RealtimeTest extends ApiTestBase {
     void aDinerWhoseTableCodeWasRotatedCannotSubscribe() {
         String diner = seatDiner(table);
         api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(), owner.accessToken());
+        awaitTableChangeProcessed(table.id(), 2, false);
+
+        assertRefused(diner, tableTopic(table.id()));
+    }
+
+    @Test
+    void subscriptionsAreCheckedAgainstRealtimesOwnCopyOfTheTokenGeneration() {
+        String diner = seatDiner(table);
+        // As if a TableTokenRotated event had arrived, with catalog left unchanged: realtime alone decides.
+        jdbc.update("""
+                insert into realtime.table_token_generations (table_id, restaurant_id, token_generation, updated_at)
+                values (?, ?, 2, now())""", table.id(), owner.restaurantId().value());
 
         assertRefused(diner, tableTopic(table.id()));
     }

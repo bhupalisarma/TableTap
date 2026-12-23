@@ -17,6 +17,7 @@ import com.tabletap.common.cache.CacheStore;
 import com.tabletap.common.events.EventHandler;
 import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
+import com.tabletap.platform.inmemory.InMemoryRateLimiter;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -61,8 +62,10 @@ public class MicroservicesModeConfiguration {
 
     @Bean
     RateLimiter rateLimiter(LettuceConnectionFactory connectionFactory, MicroservicesProperties properties) {
+        // While Redis is unavailable, the same limits are enforced per instance, in memory (DR-025).
         return new RedisRateLimiter(new LazyLettuceBuckets(connectionFactory, properties.redis().rateLimitTimeout()),
-                properties.redis().keyPrefix());
+                properties.redis().keyPrefix(), new InMemoryRateLimiter(100_000),
+                properties.redis().rateLimitRedisRetryAfter());
     }
 
     @Bean

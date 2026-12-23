@@ -168,6 +168,7 @@ class WaiterCallTest extends ApiTestBase {
 
         String next = seatDiner(table);
         api.post("/api/v1/tables/" + table.id() + "/rotate-token", Map.of(), owner.accessToken());
+        awaitTableChangeProcessed(table.id(), 2, false);
         assertThat(api.post("/api/v1/diner/waiter-calls", Map.of(), next).error()).isEqualTo("TABLE_ACCESS_REVOKED");
     }
 

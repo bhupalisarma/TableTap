@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,16 +20,19 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import com.tabletap.common.ratelimit.RateLimitPolicy;
+import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
 import com.tabletap.common.realtime.RealtimeMessage;
 import com.tabletap.common.realtime.RealtimeTopic;
 import com.tabletap.common.tenant.RestaurantId;
+import com.tabletap.platform.inmemory.InMemoryRateLimiter;
 
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * With Redis unreachable (nothing listens on the port), every Redis-backed port degrades instead of failing
- * the request. Runs without Docker or Redis.
+ * the request: the cache is bypassed, rate limits are enforced per instance in memory, and live updates
+ * reach this instance's screens. Runs without Docker or Redis.
  */
 class RedisUnavailableTest {
 
@@ -74,12 +78,37 @@ class RedisUnavailableTest {
     }
 
     @Test
-    void rateLimitsFailOpen() {
-        RedisRateLimiter limiter = new RedisRateLimiter(new LazyLettuceBuckets(factory, Duration.ofMillis(500)), "test:");
-        RateLimitPolicy policy = new RateLimitPolicy("otp", 1, Duration.ofMinutes(1));
+    void rateLimitsAreStillEnforcedPerInstanceInMemory() {
+        RedisRateLimiter limiter = new RedisRateLimiter(new LazyLettuceBuckets(factory, Duration.ofMillis(500)),
+                "test:", new InMemoryRateLimiter(1_000), Duration.ofSeconds(5));
+        RateLimitPolicy policy = new RateLimitPolicy("otp", 2, Duration.ofMinutes(1));
 
         assertThat(limiter.tryConsume(policy, "a@example.com").allowed()).isTrue();
         assertThat(limiter.tryConsume(policy, "a@example.com").allowed()).isTrue();
+        RateLimiter.Decision third = limiter.tryConsume(policy, "a@example.com");
+        assertThat(third.allowed()).as("over the limit while Redis is down").isFalse();
+        assertThat(third.retryAfter()).isPositive();
+        assertThat(limiter.tryConsume(policy, "b@example.com").allowed()).as("separate key").isTrue();
+    }
+
+    @Test
+    void duringAnOutageRedisIsTriedAgainOnlyAfterTheRetryInterval() {
+        AtomicInteger redisAttempts = new AtomicInteger();
+        AtomicLong now = new AtomicLong(1_000);
+        RedisRateLimiter limiter = new RedisRateLimiter(() -> {
+            redisAttempts.incrementAndGet();
+            throw new IllegalStateException("Redis down");
+        }, "test:", new InMemoryRateLimiter(1_000), Duration.ofSeconds(5), now::get);
+        RateLimitPolicy policy = new RateLimitPolicy("login", 100, Duration.ofMinutes(1));
+
+        for (int i = 0; i < 10; i++) {
+            assertThat(limiter.tryConsume(policy, "k").allowed()).isTrue();
+        }
+        assertThat(redisAttempts).as("one failed attempt, then the in-memory limits only").hasValue(1);
+
+        now.addAndGet(Duration.ofSeconds(5).toNanos());
+        limiter.tryConsume(policy, "k");
+        assertThat(redisAttempts).as("tried again after the interval").hasValue(2);
     }
 
     @Test

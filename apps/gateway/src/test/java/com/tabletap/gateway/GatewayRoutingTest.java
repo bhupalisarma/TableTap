@@ -20,7 +20,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * The gateway against stub services (no Docker; Redis pointed at a closed port, so the coarse rate limit
- * fails open throughout): routing, what is never routed, token checks, and a service being down.
+ * is enforced in memory, and its 300 a minute are never reached here): routing, what is never routed, token checks, and a service being down.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=1", "tabletap.gateway.rate-limit.timeout=300ms"})
@@ -126,6 +126,14 @@ class GatewayRoutingTest {
         assertThat(response.statusCode()).isEqualTo(503);
         assertThat(response.body()).contains("\"error\":\"SERVICE_UNAVAILABLE\"");
         assertThat(response.headers().firstValue("Retry-After")).contains("2");
+    }
+
+    @Test
+    void everyErrorTheGatewayWritesIsInTheCommonFormat() throws Exception {
+        GatewayErrorFormatTest.assertMatchesCommonFormat(send("/api/v2/orders", null, null), 404, "NOT_FOUND");
+        GatewayErrorFormatTest.assertMatchesCommonFormat(send("/api/v1/orders", "not-a-jwt", null), 401,
+                "UNAUTHENTICATED");
+        GatewayErrorFormatTest.assertMatchesCommonFormat(send("/ws/info", null, null), 503, "SERVICE_UNAVAILABLE");
     }
 
     @Test

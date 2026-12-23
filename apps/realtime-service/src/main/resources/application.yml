@@ -14,6 +14,3 @@ server:
 tabletap:
   security:
     jwks-url: ${IDENTITY_JWKS_URL:http://localhost:8081/.well-known/jwks.json}
-  clients:
-    catalog:
-      base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}

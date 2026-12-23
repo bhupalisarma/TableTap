@@ -111,14 +111,14 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 ### DR-011: A diner's access is bound to one session and one QR token generation (Phase 3)
 - **Choice:**
   - Diner tokens carry `tgen`, the generation of the table's QR token at sign-in. Catalog increments it on every rotation.
-  - On every diner ordering call, ordering asks catalog (`TableDirectory.findById`) whether the table still exists and is on that generation; if not, it answers `403 TABLE_ACCESS_REVOKED`.
+  - On every diner ordering call, ordering checks that the table still exists and is on that generation; if not, it answers `403 TABLE_ACCESS_REVOKED`. Since the owner review of Phase 6 this check uses ordering's local copy of each table's generation, kept from catalog's `TableTokenRotated` events, instead of a call to catalog (DR-029). Realtime checks diner subscriptions the same way.
   - Each diner token (its `jti`) joins exactly one table session. Once that session closes, the token cannot order or join another session (`409 TABLE_SESSION_CLOSED`); the diner signs in again.
 - **Alternative:**
   - A catalog event (`TableTokenRotated`) that ordering consumes to revoke memberships. This is eventually consistent, so there is a window after rotation in which old tokens still work.
   - Or short-lived diner tokens with refresh.
-- **Why:** the owner's instruction was explicit: rotation and session close must stop ordering even with an unexpired 3-hour token. A synchronous check is exact. Ordering already depends on catalog synchronously for stock (DR-007), so this adds no new failure mode. Binding a token to one session stops a token from an earlier party being used on the next party's bill.
+- **Why:** the owner's instruction was explicit: rotation and session close must stop ordering even with an unexpired 3-hour token. Phase 3 used a synchronous check, which is exact; the owner review of Phase 6 chose the event instead (DR-029), accepting a short window after a rotation. Ordering already depends on catalog synchronously for stock (DR-007), so this adds no new failure mode. Binding a token to one session stops a token from an earlier party being used on the next party's bill.
 - **Cost:**
-  - One extra catalog lookup per diner call (an in-process primary-key query in combined mode; an HTTP call in microservices mode, which Phase 6 protects with timeouts and a circuit breaker).
+  - Until Phase 6: one extra catalog lookup per diner call. Now: one local primary-key query per diner call, and one catalog lookup when a diner joins (DR-029).
   - Diners who were seated when the code was rotated must scan the new code.
 - **Tested:** the rotation and session-close cases from the owner's instruction, plus removal of the table and rejoining with the same token after the session closed.
 
@@ -237,17 +237,26 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 
 
 ### DR-020: Catalog's API crosses services over HTTP, as a separate contract artifact (Phase 6)
-- **Choice:** the catalog interfaces other modules use (`TableDirectory`, `StockReservations` and their types) move to their own Maven artifact, `catalog-api`, together with the HTTP contract (`CatalogHttpContract`: paths and JSON shapes). In microservices mode, identity, ordering and realtime get `catalog-client`, an HTTP interface client implementing the same interfaces. The catalog service serves them on `/internal/v1/catalog/**`. In combined mode nothing changes: the client is off (`tabletap.clients.catalog.base-url` is unset) and the in-process catalog is injected.
+- **Choice:** the catalog interfaces other modules use (`TableDirectory`, `StockReservations` and their types) move to their own Maven artifact, `catalog-api`, together with the HTTP contract (`CatalogHttpContract`: paths and JSON shapes). In microservices mode, identity and ordering get `catalog-client`, an HTTP interface client implementing the same interfaces. The catalog service serves them on `/internal/v1/catalog/**`. In combined mode nothing changes: the client is off (`tabletap.clients.catalog.base-url` is unset) and the in-process catalog is injected.
 - **Alternative:** have those services depend on the whole catalog module; or replace the calls with events and local read models.
 - **Why:** a service then contains no catalog code it does not run, and the build proves it (the client may use only `catalog.api`; architecture test). These calls need an answer before the request can continue: is this table token valid, is there enough stock for this order. An event could not reserve stock atomically (DR-007). The same interfaces in both modes keep business code unaware of the mode.
-- **Cost:** ordering, identity and realtime now depend on catalog being up for table lookups and stock (see DR-022 for how a failure is handled). A diner request checks the table's token generation in catalog on each call (DR-011). This is one more HTTP call per diner request in microservices mode; it can be cached later if load tests show the need.
+- **Cost:** identity (diner sign-in) and ordering (joining a table, stock) depend on catalog being up (see DR-022 for how a failure is handled). Diner access checks on later requests do not call catalog: they use a local copy kept from events (DR-029), so realtime does not call catalog at all.
 - **Tested:** a contract test runs the HTTP client against the combined app's real catalog endpoints and checks it answers exactly like the in-process catalog, for lookups, tenant scoping, token rotation, and idempotent reserve and release. Client unit tests cover the mapping of every response.
 
 ### DR-021: Services call each other with a shared service token on `/internal/**` only (Phase 6)
 - **Choice:** internal endpoints live under `/internal/**` in a separate security chain. That chain accepts only the `X-Internal-Token` header, compared by SHA-256 digest in constant time, and grants the single role `INTERNAL_SERVICE`. User JWTs are not accepted there, and the token opens nothing on the public API. The gateway never routes `/internal/**` and strips any `X-Internal-Token` a client sends. The token comes from `INTERNAL_API_TOKEN` (at least 32 characters). Unset, every internal request is refused, which is the case for the hosted combined app.
 - **Alternative:** forward the user's JWT (tenant from the token); mTLS between services; OAuth2 client-credentials tokens from identity.
 - **Why:** the calls are made on behalf of the system, not one user. The sweeper releasing abandoned stock and the STOMP handshake, for example, have no user token. mTLS and client credentials need a certificate authority or a token round trip, which is heavy for a local demo.
-- **Cost:** one secret shared by every service. A compromised service can call any internal endpoint, but internal endpoints exist only on catalog today. The least-privilege next step is one token per calling service, each allowed only its own endpoints. Tenant IDs in internal paths come from the calling service, which took them from the authenticated user's token.
+- **Trade-off (accepted for the local demo):**
+  - One secret is shared by every service, so a compromised service, or a leaked `.env.microservices`, can call any internal endpoint. Internal endpoints exist only on catalog today (table lookups, stock reservation and release).
+  - The token does not say which service is calling, so internal calls cannot be authorised or audited per caller.
+  - Changing the token means restarting every service at once; there is no overlap period.
+  - Tenant IDs in internal paths come from the calling service, which took them from the authenticated user's token; catalog trusts them.
+- **Future upgrade: per-service credentials.** Planned, not built.
+  - Each service gets its own credential, either an OAuth2 client-credentials token issued by identity with a per-service scope (for example `catalog.stock:reserve` for ordering only), or one secret per calling service checked against an allow-list of endpoints.
+  - Catalog then authorises each internal endpoint by caller and logs which service made each call.
+  - Credentials can be rotated one service at a time, with old and new accepted together for a short overlap.
+  - mTLS between services is the further step, if they ever run outside one trusted host.
 - **Tested:** no token, a wrong token and a user's JWT each get 401; the service token on a public endpoint gets 401; the gateway returns 404 for `/internal/**` and strips the header.
 
 ### DR-022: Calls to catalog are bounded, retried only when safe, and fail with a retryable 503 (Phase 6)
@@ -280,15 +289,15 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Why:** the cache is an optimisation and must never be the reason a request fails. The menu cache is keyed by menu version (DR-006), so it never serves stale data even if an eviction is lost.
 - **Tested:** against a real Redis, entries are shared between two instances; evict and evict-tenant work and leave other tenants alone; the TTL expires entries. Against an unreachable Redis (no Docker), the cache passes through to the loader.
 
-### DR-025: Rate limits are shared across instances in Redis, and fail open (Phase 6)
+### DR-025: Rate limits are shared across instances in Redis, and fall back to per-instance limits when Redis is down (Phase 6; fallback from the owner review)
 - **Choice:**
   - The services' limits (OTP, login, call waiter and others) use Bucket4j on Redis (Lettuce, compare-and-swap), so a limit holds across every instance of a service. Bucket keys are SHA-256 hashes, so emails and IP addresses are not stored in Redis.
   - The gateway adds a coarse per-IP limit: 300 requests a minute, a chosen default, not measured. It uses Bucket4j's asynchronous API, consistent with the brief, instead of Spring Cloud Gateway's own Redis limiter.
-  - When Redis does not answer within 1 s, the request is allowed and a warning is logged.
-- **Alternative:** fail closed (refuse requests while Redis is down).
-- **Why:** failing closed would lock every diner and owner out during a Redis outage. Brute force stays bounded meanwhile: codes lock after 5 wrong attempts and expire in 5 minutes (stored in PostgreSQL), and passwords are BCrypt hashes.
-- **Cost:** during a Redis outage, the OTP email and call-waiter limits are not enforced, so email volume could rise. Alerting on the warning is a Phase 8 item.
-- **Tested:** against a real Redis, 20 concurrent attempts through two limiter instances allow exactly the capacity (5), report a retry-after, and store no clear-text keys; the gateway returns 429 with `Retry-After` past its limit. Against an unreachable Redis, both fail open.
+  - When Redis does not answer within 1 s, the same policy is enforced by in-memory Bucket4j buckets in that instance (the combined mode's `InMemoryRateLimiter` in the services; a bounded Caffeine map of buckets in the gateway). For the next 5 s Redis is not tried again, so requests during an outage do not each wait for the timeout. The first successful Redis call switches back. A warning is logged when the fallback starts and an info message when Redis is back.
+- **Alternative:** fail open (allow everything while Redis is down; the Phase 6 build before the owner review), or fail closed (refuse everything).
+- **Why:** failing closed would lock every diner and owner out during a Redis outage. Failing open would leave the OTP email, login and call-waiter limits off for the whole outage. Per-instance limits keep every limit on and need nothing external.
+- **Cost:** during an outage the limit is per instance, so with N instances a key can get up to N times the capacity. The in-memory buckets start full and are dropped when Redis returns, so a client can get up to one extra capacity's worth across the switch. Alerting on the warning is a Phase 8 item.
+- **Tested:** against a real Redis, 20 concurrent attempts through two limiter instances allow exactly the capacity (5), report a retry-after, and store no clear-text keys; the gateway returns 429 with `Retry-After` past its limit. With Redis unreachable (no Docker needed): the service limiter still refuses past the capacity, per key, with a retry-after; after one failed attempt it does not try Redis again until the 5 s interval has passed (controlled clock); and the gateway returns 429 with `Retry-After`, in the common error format, past its limit. Against a real Redis, the service limiter moves back to Redis after an outage, and while Redis is up the in-memory fallback is never used.
 
 ### DR-026: Live updates fan out across realtime instances through Redis pub/sub (Phase 6)
 - **Choice:** an event reaches one realtime instance (instances share the queue), but the screen may be connected to another. Every broadcast is therefore published on the Redis channel `tabletap:realtime`, and every instance holding WebSocket connections subscribes and delivers it to its own connections. If publishing fails, the message is still delivered to the instance's own connections. If Redis is down at start, subscribing is retried in the background with backoff and the service starts anyway.
@@ -303,13 +312,24 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - Requests without a token pass, because sign-up, login and diner codes are public; the services make every role and tenant decision.
   - `/internal/**`, `/actuator/**` and unknown paths get 404 in the platform's error format; a service that is down gets 503 with `Retry-After`.
   - CORS and security headers stay in the services, so responses do not carry them twice.
-  - The gateway does not use the servlet-based `common` module. Its small error writer duplicates the format, and the tests assert it.
+  - The gateway does not use the servlet-based `common` module. Its small error writer duplicates the format. A test proves the two identical against common's own `ApiError` and `ErrorCodes` (on the gateway's test classpath only): same fields in the same order and nothing else, a code common defines, the same status-to-code mapping, a trace ID of the same form, and that ID in the `X-Trace-Id` header.
 - **Alternative:** authorise at the gateway, which would duplicate every endpoint's role rules; or no token check at the gateway.
 - **Why:** rejecting bad tokens early costs services nothing, while one place for authorisation (the service that owns the data) keeps tenant checks next to the queries.
-- **Tested:** every route reaches its service; an unknown key, wrong issuer, wrong audience, an expired token and garbage are each refused with nothing forwarded; a valid token is forwarded unchanged; internal paths and unknown paths give 404; a down service gives 503.
+- **Tested:** every route reaches its service; an unknown key, wrong issuer, wrong audience, an expired token and garbage are each refused with nothing forwarded; a valid token is forwarded unchanged; internal paths and unknown paths give 404; a down service gives 503; the 404, 401, 429 and 503 the gateway writes over real HTTP each match the common format.
 
 ### DR-028: Readiness depends on PostgreSQL only; RabbitMQ and Redis outages degrade the service (Phase 6)
 - **Choice:** the RabbitMQ and Redis health contributors are disabled, so `/actuator/health/readiness` stays UP while either is down. Each service starts without them: consumers and the fan-out subscription connect when the broker or Redis comes back.
-- **Why:** taking every instance out of rotation because the broker is down would turn a delay into an outage. Events wait in the outbox (DR-008) and are relayed when the broker returns; the cache passes through; rate limits fail open; live updates stay on the local instance.
+- **Why:** taking every instance out of rotation because the broker is down would turn a delay into an outage. Events wait in the outbox (DR-008) and are relayed when the broker returns; the cache passes through; rate limits are enforced per instance in memory (DR-025); live updates stay on the local instance.
 - **Cost:** monitoring must watch broker and Redis connectivity separately; that is a Phase 8 dashboard item.
 - **Tested:** each service starts on embedded PostgreSQL with RabbitMQ and Redis pointed at a closed port, reports ready, and contains only its own module. Identity accepts a sign-up while both are down, and the event waits unpublished in the outbox.
+
+### DR-029: Diner access is checked against a local copy of each table's token generation, kept from events (owner review of Phase 6)
+- **Choice:**
+  - When the owner rotates a table's QR code or removes the table, catalog writes a `TableTokenRotated` event (table ID, the new generation, reason `ROTATED` or `TABLE_REMOVED`) to its outbox, in the same transaction.
+  - Ordering and realtime each keep `table_token_generations` in their own schema: the latest generation per table and whether it was removed. The handlers are idempotent (processed event IDs), and the upsert keeps the highest generation, so a late or repeated event never restores access.
+  - Ordering's diner calls and realtime's diner subscriptions compare the diner token's `tgen` with that local copy: a removed table, or a newer generation, gives `403 TABLE_ACCESS_REVOKED` (or a refused subscription). A table with no row has never been rotated or removed.
+  - Joining a table session still reads the table from catalog once (it needs the table's label, and catalog is authoritative at that moment). Diner sign-in in identity still resolves the QR token in catalog.
+- **Alternative:** the synchronous catalog check of DR-011 (exact, but one catalog call per diner request, and realtime depending on catalog); or caching that call (the same window as an event, plus a TTL to choose).
+- **Why:** the owner chose it in the Phase 6 review. Ordering and realtime no longer call catalog on every diner request; realtime no longer calls catalog at all; and a catalog outage no longer blocks diners who are already seated.
+- **Cost:** a rotated QR code stops older diner tokens once the event is processed: after the outbox relay in combined mode, plus RabbitMQ delivery in microservices mode. Until then, a diner with an older token can still order. The window has not been measured; it is a Phase 8 load-test item.
+- **Tested:** combined mode: rotation and removal revoke diners in ordering (orders, session) and realtime (subscriptions) once both have processed the event; ordering and realtime each refuse a diner on their local copy alone, with catalog unchanged; a stale generation-2 event delivered after generation 3 leaves the generation at 3 and the diner refused. Microservices mode: the end-to-end test rotates the table's code through the gateway, and the diner is refused once ordering has the event from RabbitMQ.

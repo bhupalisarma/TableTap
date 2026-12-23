@@ -1,5 +1,42 @@
 # Phase log
 
+## Owner review of Phase 6 (2026-12-23)
+
+Phase 6 was approved, with deviations 1–7 below and DR-020 to DR-028. RabbitMQ 3.9 from Ubuntu's packages stays (deviation 2). These changes were requested; all are done and tested.
+
+1. **Rate limits no longer fail open (replaces deviation 6; DR-025):**
+   - While Redis is unavailable, the services enforce the same limits per instance, in memory, using combined mode's `InMemoryRateLimiter`. The gateway does the same for its per-IP limit, with a bounded map of in-memory buckets.
+   - After a failed Redis call, Redis is not tried again for 5 s, so requests during an outage do not each wait for the 1 s timeout. The first successful call switches back to Redis.
+   - Tested with Redis down (no Docker):
+     - the service limiter refuses past the capacity, with a retry-after;
+     - it retries Redis only after the interval (controlled clock);
+     - the gateway answers 429 past its limit.
+   - Tested against a real Redis: the limiter moves back to Redis after an outage.
+2. **QR rotation by event (replaces deviation 7; DR-029, DR-011 updated):**
+   - Catalog writes `TableTokenRotated` to its outbox when a table's code is rotated or the table is removed.
+   - Ordering and realtime each keep a local `table_token_generations` table, and check diners against it without calling catalog. Realtime no longer depends on catalog at all. Joining a table session still reads the table from catalog once.
+   - Tested:
+     - rotation and removal block the diner once the event is processed, in ordering and in realtime;
+     - each refuses on its local copy alone;
+     - a late, older event never restores access;
+     - in microservices mode, the e2e test rotates the code through the gateway and the diner is refused once ordering has the event from RabbitMQ.
+   - The window between rotation and processing has not been measured.
+3. **End-to-end test waits for readiness:**
+   - The 20 s WebSocket connect wait is gone; the client uses its usual 5 s.
+   - Before running, the test waits until every service and the gateway answer UP on `/actuator/health/readiness`.
+4. **Gateway error format proven against common's (DR-027):**
+   - `GatewayErrorFormatTest` compares gateway errors with common's own `ApiError` and `ErrorCodes`. `common` is on the gateway's test classpath only, with no transitive dependencies, and a test property gives common's run-mode check a mode.
+   - The test checks:
+     - same fields, in the same order, and nothing else;
+     - a code common defines;
+     - the same status-to-code mapping;
+     - the same trace ID form, and the trace ID in `X-Trace-Id`.
+   - It applies to the 404, 401, 429 and 503 the running gateway writes.
+   - It found two differences, now fixed:
+     - The gateway's trace ID was Netty's short request ID and was not sent in `X-Trace-Id`. It is now a 32-character hex ID, as in the services.
+     - Other 4xx errors were all `BAD_REQUEST`. They now use common's mapping, so a 405 is `METHOD_NOT_ALLOWED`.
+5. **Service-to-service auth (DR-021):** the shared-token trade-off is recorded, with per-service credentials as a planned future upgrade (client-credentials scopes or per-caller secrets, caller authorisation and audit, rotation one service at a time).
+
 ## Owner review of Phases 3–5 (2026-12-23)
 
 Phases 3–5 were approved, including U1–U23 and DR-011 to DR-018, with these changes. All are done and tested.
@@ -167,7 +204,7 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
 
 
 
-## Phase 6: Microservices mode (awaiting approval)
+## Phase 6: Microservices mode (approved 2026-12-23, with the changes under "Owner review of Phase 6" above)
 
 ### Built
 - **Six services from the same modules:**
@@ -186,7 +223,7 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
   - The outbox relay treats a broker outage as "try later" (`EventBusUnavailableException`): it does not count attempts, so an outage of any length never parks events.
 - **Redis (DR-024, DR-025, DR-026):**
   - **Cache:** keys carry a per-restaurant generation, so invalidation is one `INCR`.
-  - **Rate limits:** Bucket4j with Lettuce; buckets are shared across instances and fail open.
+  - **Rate limits:** Bucket4j with Lettuce; buckets are shared across instances and fail open (replaced in the owner review by per-instance limits in memory).
   - **Live updates:** fanned out across realtime instances by pub/sub, with local delivery if publishing fails. Subscription retries in the background, so realtime starts even when Redis is down.
 - **Tokens (DR-027):**
   - Services verify JWTs against identity's JWKS.
@@ -213,13 +250,13 @@ Also in Phase 4: the in-memory broadcaster now looks up its deliveries on first 
   - The `containers` tests passed against RabbitMQ 3.9.27 and Redis 6.0.16 installed in WSL (`TABLETAP_TEST_*_URI`): RabbitMQ 3, Redis 4, gateway rate limit 1. In CI they run against RabbitMQ 4.1 and Redis 8 in Testcontainers.
   - `scripts/start-microservices.sh` started all six services.
   - The `microservices-e2e` test passed through the gateway: owner sign-up, the restaurant created in catalog from the event, menu and table, the kitchen screen over WebSocket, diner sign-in with the code from the notification log, order, kitchen states pushed live, bill and payment.
-  - The first e2e run failed: the kitchen screen's STOMP connection did not complete within the test client's fixed 5 s wait. The next run passed unchanged. The likely cause is the first connection to a cold realtime service (first JWKS fetch); this is an inference, since no refusal was recorded. The e2e test now waits up to 20 s for that connection, and the next run passed.
+  - The first e2e run failed: the kitchen screen's STOMP connection did not complete within the test client's fixed 5 s wait. The next run passed unchanged. The likely cause is the first connection to a cold realtime service (first JWKS fetch); this is an inference, since no refusal was recorded. The e2e test then waited up to 20 s for that connection, and the next run passed. (Replaced in the owner review by waiting for every service to be ready.)
   - The stack stopped cleanly with `scripts/stop-microservices.sh`.
 
 ### Decisions
 - DR-020 to DR-028 in `docs/DESIGN.md`.
 
-### Deviations from the brief (for approval)
+### Deviations from the brief (approved; 6 and 7 replaced in the owner review)
 1. **Jaeger is not installed yet:** it comes with tracing in Phase 8 and will be added to `install-deps.sh` then.
 2. **Older broker versions in WSL:**
    - RabbitMQ (3.9.27) and Redis (6.0.16) come from Ubuntu 22.04's packages, older than CI's RabbitMQ 4.1 and Redis 8; PostgreSQL 18 comes from the PostgreSQL apt repository.

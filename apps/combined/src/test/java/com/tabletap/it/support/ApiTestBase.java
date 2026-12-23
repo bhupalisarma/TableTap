@@ -73,6 +73,25 @@ public abstract class ApiTestBase {
                 .until(() -> api.get("/api/v1/restaurant", owner.accessToken()).status() == 200);
     }
 
+    /**
+     * Ordering and realtime check a diner's QR generation against a local copy kept from catalog's
+     * TableTokenRotated events, so a rotation or removal takes effect once that event has been processed
+     * by both (outbox relay, then the event bus). Waits for that.
+     */
+    protected void awaitTableChangeProcessed(UUID tableId, long atLeastGeneration, boolean removed) {
+        await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(20)).until(() -> {
+            for (String schema : List.of("ordering", "realtime")) {
+                Integer seen = jdbc.queryForObject("select count(*) from " + schema + ".table_token_generations "
+                        + "where table_id = ? and token_generation >= ? and (removed or not ?)",
+                        Integer.class, tableId, atLeastGeneration, removed);
+                if (seen == null || seen == 0) {
+                    return false;
+                }
+            }
+            return true;
+        });
+    }
+
     protected Table createTable(Staff owner, String label) {
         TestApi.Response created = api.post("/api/v1/tables", Map.of("label", label), owner.accessToken());
         assertThat(created.status()).as(created.body().toString()).isEqualTo(201);

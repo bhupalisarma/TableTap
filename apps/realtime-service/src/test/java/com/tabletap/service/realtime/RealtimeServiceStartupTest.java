@@ -6,9 +6,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import com.tabletap.catalog.api.StockReservations;
-import com.tabletap.catalog.api.TableDirectory;
-import com.tabletap.catalog.client.CatalogClient;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
@@ -44,7 +41,6 @@ import com.tabletap.testsupport.EmbeddedPostgresInitializer;
         "tabletap.web.allowed-origins=http://localhost:5173",
         "tabletap.internal-api.token=" + RealtimeServiceStartupTest.TOKEN,
         "tabletap.security.jwks-url=http://127.0.0.1:1/.well-known/jwks.json",
-        "tabletap.clients.catalog.base-url=http://127.0.0.1:1",
         "tabletap.identity.dev-secrets=true",
         "tabletap.catalog.frontend-base-url=http://localhost:5173",
         "tabletap.notification.sender=console",
@@ -90,9 +86,10 @@ class RealtimeServiceStartupTest {
     }
 
     @Test
-    void reachesTheCatalogOverHttp() {
-        assertThat(context.getBean(TableDirectory.class)).isInstanceOf(CatalogClient.class);
-        assertThat(context.getBean(StockReservations.class)).isInstanceOf(CatalogClient.class);
+    void needsNoCatalogCalls() {
+        // Diners' QR generations come from TableTokenRotated events, so realtime does not call catalog at all.
+        assertThat(ClassUtils.isPresent("com.tabletap.catalog.api.TableDirectory", null)).isFalse();
+        assertThat(ClassUtils.isPresent("com.tabletap.catalog.client.CatalogClient", null)).isFalse();
     }
 
     @Test

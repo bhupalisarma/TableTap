@@ -4,10 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -15,6 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -31,8 +37,11 @@ import tools.jackson.databind.json.JsonMapper;
  * console log); identity resolves the table through catalog's internal API; an order (ordering) reserves
  * stock in catalog over HTTP and reaches the kitchen's WebSocket (realtime) through RabbitMQ and Redis.
  * <p>
- * Settings: TABLETAP_E2E_GATEWAY_PORT (default 8080), TABLETAP_E2E_NOTIFICATION_LOG (default
- * ../logs/notification-service.log, relative to this module).
+ * Before anything runs, every service (and the gateway) must report ready on /actuator/health/readiness.
+ * <p>
+ * Settings: TABLETAP_E2E_GATEWAY_PORT (default 8080), TABLETAP_E2E_SERVICE_PORTS (default
+ * 8081,8082,8083,8084,8085), TABLETAP_E2E_NOTIFICATION_LOG (default ../logs/notification-service.log,
+ * relative to this module).
  */
 @Tag("microservices-e2e")
 class MicroservicesFlowTest {
@@ -44,6 +53,31 @@ class MicroservicesFlowTest {
     private final TestApi api = new TestApi(port, json);
     private StompTestClient kitchenScreen;
     private StompTestClient dinerScreen;
+
+    @BeforeAll
+    static void everyServiceIsReady() {
+        List<Integer> ports = new java.util.ArrayList<>(Arrays.stream(
+                env("TABLETAP_E2E_SERVICE_PORTS", "8081,8082,8083,8084,8085").split(","))
+                .map(String::strip).map(Integer::parseInt).toList());
+        ports.add(Integer.parseInt(env("TABLETAP_E2E_GATEWAY_PORT", "8080")));
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        await("every service reports ready on " + ports).atMost(Duration.ofMinutes(5)).pollInterval(Duration.ofSeconds(1))
+                .until(() -> ports.stream().allMatch(p -> ready(http, p)));
+    }
+
+    private static boolean ready(HttpClient http, int port) {
+        try {
+            HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + port + "/actuator/health/readiness"))
+                    .timeout(Duration.ofSeconds(2)).GET().build(), HttpResponse.BodyHandlers.ofString());
+            return response.statusCode() == 200 && response.body().contains("\"UP\"");
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
 
     @AfterEach
     void close() {
@@ -78,7 +112,7 @@ class MicroservicesFlowTest {
         String itemId = item.text("id");
 
         // The kitchen screen connects through the gateway's WebSocket route (realtime)
-        kitchenScreen = StompTestClient.connect(port, owner, json, ASYNC);
+        kitchenScreen = StompTestClient.connect(port, owner, json);
         assertThat(kitchenScreen.connected()).as(() -> "refused: " + kitchenScreen.awaitRefusal(0)).isTrue();
         BlockingQueue<JsonNode> kitchen = kitchenScreen.subscribe("/topic/restaurants/" + restaurantId + "/kitchen");
 
@@ -125,6 +159,12 @@ class MicroservicesFlowTest {
         assertThat(paid.status()).as(paid.body().toString()).isEqualTo(200);
         assertThat(paid.text("status")).isEqualTo("PAID");
         assertThat(paid.body().get("totalPaise").asLong()).isEqualTo(50_000);
+
+        // The owner rotates the table's QR code: catalog's TableTokenRotated event reaches ordering through
+        // RabbitMQ, and from then on ordering refuses the diner's token on its own (no call to catalog).
+        assertThat(api.post("/api/v1/tables/" + tableId + "/rotate-token", Map.of(), owner).status()).isEqualTo(200);
+        await().atMost(ASYNC).untilAsserted(() ->
+                assertThat(api.get("/api/v1/diner/session", diner).error()).isEqualTo("TABLE_ACCESS_REVOKED"));
     }
 
     private Integer stockOf(String owner, String itemId) {

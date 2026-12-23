@@ -69,7 +69,8 @@ public class GatewayConfiguration {
                 return ErrorResponses.write(exchange, status, "NOT_FOUND", "No such endpoint");
             }
             if (status.is4xxClientError()) {
-                return ErrorResponses.write(exchange, status, "BAD_REQUEST", "The request could not be processed");
+                return ErrorResponses.write(exchange, status, ErrorResponses.codeFor(status.value()),
+                        "The request could not be processed");
             }
             if (status == HttpStatus.SERVICE_UNAVAILABLE || status == HttpStatus.GATEWAY_TIMEOUT
                     || status == HttpStatus.BAD_GATEWAY) {

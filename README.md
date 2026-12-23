@@ -6,7 +6,7 @@ It is a multi-tenant platform: every restaurant's data is isolated from every ot
 
 The project brief is in [CLAUDE.md](CLAUDE.md), and the phase log in [docs/PHASES.md](docs/PHASES.md).
 
-**Status:** Phases 0–5 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode. Phase 6 (microservices mode) is built and awaiting approval. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
+**Status:** Phases 0–6 are complete and approved: identity, catalog, ordering, realtime updates and billing, in combined mode and in microservices mode. The frontend, observability and deployment come in later phases (see `docs/PHASES.md`).
 
 ## Versions
 
@@ -150,8 +150,8 @@ Each module runs as its own Spring Boot service with its own PostgreSQL database
 | gateway | 8080 | none | routes `/api/v1/**`, `/ws`, `/.well-known/jwks.json` |
 | identity-service | 8081 | `tabletap_identity` | catalog (table lookups) |
 | catalog-service | 8082 | `tabletap_catalog` | none |
-| ordering-service | 8083 | `tabletap_ordering` | catalog (tables, stock) |
-| realtime-service | 8084 | `tabletap_realtime` | catalog (tables) |
+| ordering-service | 8083 | `tabletap_ordering` | catalog (a table on joining, stock) |
+| realtime-service | 8084 | `tabletap_realtime` | none |
 | notification-service | 8085 | `tabletap_notification` | none |
 
 Only the gateway is meant to be reachable by clients. The services trust `X-Forwarded-For` from local addresses (the gateway) for per-IP limits, and serve `/internal/**` to each other with a shared token.

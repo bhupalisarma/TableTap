@@ -12,6 +12,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,10 +23,12 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import com.tabletap.common.ratelimit.RateLimitPolicy;
+import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
 import com.tabletap.common.realtime.RealtimeMessage;
 import com.tabletap.common.realtime.RealtimeTopic;
 import com.tabletap.common.tenant.RestaurantId;
+import com.tabletap.platform.inmemory.InMemoryRateLimiter;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -33,6 +37,11 @@ import tools.jackson.databind.json.JsonMapper;
 class RedisContainerTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
+    /** A fallback that must not be used while Redis is up. */
+    private static final RateLimiter NEVER = (policy, key) -> {
+        throw new AssertionError("in-memory fallback used while Redis is up");
+    };
+
     private final String prefix = "test-" + UUID.randomUUID().toString().substring(0, 8) + ":";
     private final RestaurantId tenant = RestaurantId.of(UUID.randomUUID());
     private final RestaurantId otherTenant = RestaurantId.of(UUID.randomUUID());
@@ -95,8 +104,10 @@ class RedisContainerTest {
 
     @Test
     void aLimitHoldsAcrossInstancesUnderConcurrency() throws Exception {
-        RedisRateLimiter instanceA = new RedisRateLimiter(new LazyLettuceBuckets(factory, Duration.ofSeconds(2)), prefix);
-        RedisRateLimiter instanceB = new RedisRateLimiter(new LazyLettuceBuckets(factory, Duration.ofSeconds(2)), prefix);
+        RedisRateLimiter instanceA = new RedisRateLimiter(new LazyLettuceBuckets(factory, Duration.ofSeconds(2)), prefix,
+                NEVER, Duration.ofSeconds(5));
+        RedisRateLimiter instanceB = new RedisRateLimiter(new LazyLettuceBuckets(factory, Duration.ofSeconds(2)), prefix,
+                NEVER, Duration.ofSeconds(5));
         RateLimitPolicy policy = new RateLimitPolicy("waiter-call", 5, Duration.ofMinutes(1));
         List<Callable<Boolean>> attempts = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
@@ -122,6 +133,30 @@ class RedisContainerTest {
         assertThat(instanceB.tryConsume(policy, "table-2").allowed()).as("separate key").isTrue();
         assertThat(redis.keys(prefix + "ratelimit:*")).as("no clear-text keys")
                 .allSatisfy(k -> assertThat(k).doesNotContain("table-1"));
+    }
+
+    @Test
+    void limitsMoveBackToRedisWhenItRecovers() {
+        AtomicBoolean down = new AtomicBoolean(true);
+        LazyLettuceBuckets real = new LazyLettuceBuckets(factory, Duration.ofSeconds(2));
+        AtomicLong now = new AtomicLong(1_000);
+        RedisRateLimiter limiter = new RedisRateLimiter(() -> {
+            if (down.get()) {
+                throw new IllegalStateException("Redis down");
+            }
+            return real.get();
+        }, prefix, new InMemoryRateLimiter(1_000), Duration.ofSeconds(5), now::get);
+        RateLimitPolicy policy = new RateLimitPolicy("otp", 1, Duration.ofMinutes(1));
+
+        assertThat(limiter.tryConsume(policy, "a@example.com").allowed()).as("in memory").isTrue();
+        assertThat(limiter.tryConsume(policy, "a@example.com").allowed()).as("in memory, over the limit").isFalse();
+        assertThat(redis.keys(prefix + "ratelimit:*")).isEmpty();
+
+        down.set(false);
+        now.addAndGet(Duration.ofSeconds(5).toNanos());
+        assertThat(limiter.tryConsume(policy, "a@example.com").allowed()).as("a fresh bucket in Redis").isTrue();
+        assertThat(limiter.tryConsume(policy, "a@example.com").allowed()).as("Redis enforces it").isFalse();
+        assertThat(redis.keys(prefix + "ratelimit:*")).hasSize(1);
     }
 
     @Test

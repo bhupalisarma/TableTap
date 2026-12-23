@@ -32,15 +32,18 @@ public class TableSessions {
     private final TableSessionRepository sessions;
     private final SessionDinerRepository diners;
     private final TableDirectory tables;
+    private final TableTokenGenerations generations;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     TableSessions(TableSessionRepository sessions, SessionDinerRepository diners, TableDirectory tables,
-            JdbcTemplate jdbc, PlatformTransactionManager transactionManager, Clock clock) {
+            TableTokenGenerations generations, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
+            Clock clock) {
         this.sessions = sessions;
         this.diners = diners;
         this.tables = tables;
+        this.generations = generations;
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -86,7 +89,10 @@ public class TableSessions {
      */
     @Transactional(readOnly = true)
     public DinerSeat requireSeat(AuthenticatedUser diner, boolean mustBeOpen) {
-        currentTable(diner);
+        // Checked against the local copy kept from TableTokenRotated events, not by calling catalog.
+        if (!generations.stillValid(diner)) {
+            throw OrderingErrors.tableAccessRevoked();
+        }
         SessionDiner membership = diners.findByTokenId(diner.tokenId()).orElseThrow(OrderingErrors::notJoined);
         return seat(diner, membership, mustBeOpen);
     }
@@ -154,7 +160,10 @@ public class TableSessions {
         return sessions.findForShare(sessionId, restaurantId.value()).map(TableSession::isOpen).orElse(false);
     }
 
-    /** The diner's table as it is now; fails if it was removed or its QR token rotated since sign-in. */
+    /**
+     * The diner's table as catalog has it now; fails if it was removed or its QR token rotated since sign-in.
+     * Used once per diner, on joining (it also gives the table's label); later requests use the local copy.
+     */
     private TableRef currentTable(AuthenticatedUser diner) {
         UUID tableId = diner.tableId().orElseThrow(OrderingErrors::tableAccessRevoked);
         long generation = diner.tableGeneration().orElseThrow(OrderingErrors::tableAccessRevoked);

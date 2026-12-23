@@ -19,7 +19,6 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 
-import com.tabletap.catalog.api.TableDirectory;
 import com.tabletap.common.security.AuthenticatedUser;
 import com.tabletap.common.security.CurrentUser;
 import com.tabletap.common.security.Role;
@@ -43,13 +42,13 @@ class StompSecurity {
     private static final Logger log = LoggerFactory.getLogger(StompSecurity.class);
 
     private final JwtDecoder jwtDecoder;
-    private final TableDirectory tables;
+    private final TableTokenGenerations generations;
     private final Clock clock;
     private final Map<String, Instant> expiryBySession = new ConcurrentHashMap<>();
 
-    StompSecurity(JwtDecoder jwtDecoder, TableDirectory tables, Clock clock) {
+    StompSecurity(JwtDecoder jwtDecoder, TableTokenGenerations generations, Clock clock) {
         this.jwtDecoder = jwtDecoder;
-        this.tables = tables;
+        this.generations = generations;
         this.clock = clock;
     }
 
@@ -138,10 +137,8 @@ class StompSecurity {
         }
     }
 
+    /** Checked against the local copy kept from TableTokenRotated events, not by calling catalog. */
     private boolean tableStillTheirs(AuthenticatedUser diner) {
-        return diner.tableId()
-                .flatMap(id -> tables.findById(diner.restaurantId(), id))
-                .map(t -> diner.tableGeneration().map(g -> g == t.tokenGeneration()).orElse(false))
-                .orElse(false);
+        return generations.stillValid(diner);
     }
 }

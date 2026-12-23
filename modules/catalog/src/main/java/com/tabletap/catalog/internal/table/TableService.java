@@ -3,6 +3,7 @@ package com.tabletap.catalog.internal.table;
 import java.time.Clock;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -11,6 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.tabletap.catalog.internal.CatalogErrors;
 import com.tabletap.catalog.internal.restaurant.RestaurantService;
+import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.catalog.TableTokenRotated;
+import com.tabletap.common.persistence.outbox.ModuleOutbox;
 import com.tabletap.common.tenant.RestaurantId;
 
 /** Tables and their QR tokens. Every method takes the caller's restaurant, from their token. */
@@ -21,11 +25,14 @@ public class TableService {
 
     private final DiningTableRepository tables;
     private final RestaurantService restaurants;
+    private final ModuleOutbox outbox;
     private final Clock clock;
 
-    TableService(DiningTableRepository tables, RestaurantService restaurants, Clock clock) {
+    TableService(DiningTableRepository tables, RestaurantService restaurants,
+            @Qualifier("catalogOutbox") ModuleOutbox catalogOutbox, Clock clock) {
         this.tables = tables;
         this.restaurants = restaurants;
+        this.outbox = catalogOutbox;
         this.clock = clock;
     }
 
@@ -72,12 +79,21 @@ public class TableService {
     public DiningTable rotateToken(RestaurantId restaurantId, UUID tableId) {
         DiningTable table = find(restaurantId, tableId);
         table.rotateToken(TableTokens.generate(), clock.instant());
+        announce(restaurantId, table, TableTokenRotated.Reason.ROTATED);
         return table;
     }
 
     @Transactional
     public void remove(RestaurantId restaurantId, UUID tableId) {
-        find(restaurantId, tableId).deactivate();
+        DiningTable table = find(restaurantId, tableId);
+        table.deactivate();
+        announce(restaurantId, table, TableTokenRotated.Reason.TABLE_REMOVED);
+    }
+
+    /** In the same transaction as the change (outbox): ordering and realtime revoke older diner tokens. */
+    private void announce(RestaurantId restaurantId, DiningTable table, TableTokenRotated.Reason reason) {
+        outbox.append(EventEnvelope.of(restaurantId,
+                new TableTokenRotated(table.id(), table.tokenGeneration(), reason), clock));
     }
 
     private DiningTable find(RestaurantId restaurantId, UUID tableId) {
