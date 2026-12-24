@@ -1,6 +1,42 @@
 # Phase log
 
-## Phase 8: Observability, load testing, and four owner items (waiting for review)
+## Phase 8.6: Processed-event clean-up and traces through events (waiting for review)
+
+Requested by the owner when approving Phase 8, deciding its three open points.
+
+### Owner decisions on the Phase 8 open points
+1. **Slow first requests after a fresh start** (the first sign-up or WebSocket connection through the gateway exceeding a timeout on a cold, busy laptop): left as a local cold-start issue. No code change.
+2. **`processed_events` clean-up:** done (DR-049).
+3. **Trace ID carried with events:** done (DR-050).
+
+### Processed-event clean-up (DR-049)
+- Every app deletes `processed_events` records older than `tabletap.processed-events.retention` (default 7 days, at least 1 day), every hour, oldest first, at most 1,000 rows per statement.
+- New migrations add an index on `processed_at` in all five modules: identity V3, catalog V6, ordering V9, realtime V3, notification V2.
+- The retention was checked against every way an event can arrive again: automatic retries take seconds to minutes. The table and the remaining cases are in DR-049.
+- **Tests:**
+  - 3 new in `ProcessedEventsTest`: batched delete keeps recent records; a duplicate inside the window is still ignored; a retention under a day is refused.
+  - 3 new in `ProcessedEventsCleanupTest` (combined app): all five schemas cleaned, recent records kept; a duplicate inside the window is still ignored after a clean-up; the index exists in each schema.
+
+### Traces through events (DR-050)
+- The outbox stores the current W3C `traceparent` in each event's envelope.
+- Both buses run each handler in a span that continues that trace: in-memory in combined mode, RabbitMQ in microservices mode.
+- **Tests:** 3 new in `EventTracingTest` (combined app):
+  - an `OrderPlaced` event carries the request's trace and is handled in it;
+  - a real handler's log line (catalog's stock release after a kitchen rejection) carries the trace of the request that caused it;
+  - a request without an incoming trace passes on its own.
+- **Checked in Jaeger** on the microservices stack, from the end-to-end test's run:
+  - One order placement is one trace of 20 spans: gateway → ordering-service → catalog-service (stock reservation) → realtime-service (`event OrderPlaced realtime.order-placed`, reached through RabbitMQ).
+  - Placing an order sends no email, so notification-service is not in that trace. It appears in the diner sign-in trace instead: gateway → identity-service → catalog-service (table lookup) → notification-service (`event OtpRequested notification.otp-email`).
+  - The test's second order request, which repeats an idempotency key, returns the stored order. Its trace has no event, as expected.
+
+### Verification
+- All container-tagged tests against RabbitMQ and Redis in WSL: lost events, RabbitMQ event bus, Redis, the gateway's Redis rate limit, real PostgreSQL. All pass.
+- The microservices end-to-end test passed on the first run.
+- Frontend: 48 unit tests and all four Playwright flows pass.
+- `./mvnw clean verify`: exit 0. 491 tests in 79 suites across all modules, 0 failures, 0 errors, 0 skipped (482 before Phase 8.6, plus 9 new).
+- Everything started in this phase listened on 127.0.0.1 only, checked with `ss -ltnp`: the six services, Jaeger (UI, query and OTLP ports), the combined app, Vite and the private test PostgreSQL.
+
+## Phase 8: Observability, load testing, and four owner items (approved 2026-12-24)
 
 Requested by the owner when approving Phase 7. Run unattended. The owner asked for 8.1 to 8.3 to be committed on their own before the rest.
 
@@ -68,10 +104,10 @@ Requested by the owner when approving Phase 7. Run unattended. The owner asked f
   - `./mvnw clean verify` on the final code: exit 0. 482 tests in 77 suites across all modules, 0 failures, 0 errors, 0 skipped (465 before Phase 8). Container-tagged and microservices end-to-end tests are not part of the default build and ran separately, as above.
 - **Localhost only:** everything started in this phase listened on 127.0.0.1 only, checked with `ss -ltnp` after each start: the combined app, the six services, Vite, the private test PostgreSQL, and Jaeger with its UI, query and OTLP ports. k6's own API was given `--address 127.0.0.1:6565`.
 
-### Open points (not changed; for the owner)
-- **Cold first requests through the gateway:** on this laptop the first sign-up and the first WebSocket connection after a fresh start of all six services can exceed the gateway's 10 s response timeout or the test client's 5 s connect wait. Options: warm the services up in the start script, raise the gateway's response timeout, or leave it, since it only affects a cold local start.
-- **`processed_events` grows without pruning** (DESIGN.md section 2): a retention job would be needed at scale.
-- **Traces end at the outbox** (DR-046): carrying the trace context in the event envelope would join a change and its consumers in one trace.
+### Open points (decided by the owner in the Phase 8 approval; see Phase 8.6)
+- **Cold first requests through the gateway (decided: left as a local cold-start issue, no change):** on this laptop the first sign-up and the first WebSocket connection after a fresh start of all six services can exceed the gateway's 10 s response timeout or the test client's 5 s connect wait. Options: warm the services up in the start script, raise the gateway's response timeout, or leave it, since it only affects a cold local start.
+- **`processed_events` grows without pruning** (DESIGN.md section 2): a retention job would be needed at scale. Done in Phase 8.6 (DR-049).
+- **Traces end at the outbox** (DR-046): carrying the trace context in the event envelope would join a change and its consumers in one trace. Done in Phase 8.6 (DR-050).
 
 ## Phase 7: Frontend (approved 2026-12-24)
 

@@ -19,6 +19,7 @@ import org.springframework.beans.factory.DisposableBean;
 import com.tabletap.common.events.DomainEvent;
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventHandler;
+import com.tabletap.common.events.EventTracing;
 import com.tabletap.common.events.EventPublisher;
 import com.tabletap.common.events.EventType;
 
@@ -50,6 +51,7 @@ public class InMemoryEventBus implements EventPublisher, DisposableBean, SmartIn
     private final JsonMapper jsonMapper;
     private final InMemoryProperties.Events settings;
     private final ScheduledExecutorService executor;
+    private final EventTracing tracing;
     private final Queue<DeadLetter> deadLetters = new ConcurrentLinkedQueue<>();
 
     public InMemoryEventBus(List<EventHandler<?>> handlers, JsonMapper jsonMapper, InMemoryProperties.Events settings) {
@@ -64,6 +66,13 @@ public class InMemoryEventBus implements EventPublisher, DisposableBean, SmartIn
      */
     public InMemoryEventBus(Supplier<List<EventHandler<?>>> handlers, JsonMapper jsonMapper,
             InMemoryProperties.Events settings) {
+        this(handlers, jsonMapper, settings, EventTracing.NONE);
+    }
+
+    /** @param tracing runs each handler in a span continuing the event's trace (DR-050) */
+    public InMemoryEventBus(Supplier<List<EventHandler<?>>> handlers, JsonMapper jsonMapper,
+            InMemoryProperties.Events settings, EventTracing tracing) {
+        this.tracing = tracing;
         this.handlerSource = handlers;
         this.jsonMapper = jsonMapper;
         this.settings = settings;
@@ -122,7 +131,7 @@ public class InMemoryEventBus implements EventPublisher, DisposableBean, SmartIn
         try {
             JavaType type = jsonMapper.getTypeFactory().constructParametricType(EventEnvelope.class, handler.eventClass());
             EventEnvelope<?> copy = jsonMapper.readValue(json, type);
-            handler.handle(copy);
+            tracing.handleInTrace(copy, handler.consumerName(), () -> handler.handle(copy));
         } catch (Exception e) {
             if (attempt < settings.maxAttempts()) {
                 Duration backoff = backoff(attempt);

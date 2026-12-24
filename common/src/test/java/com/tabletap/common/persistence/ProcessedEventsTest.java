@@ -86,4 +86,43 @@ class ProcessedEventsTest {
         }
         assertThat(runs).hasValue(1);
     }
+
+    @Test
+    void deletesRecordsOlderThanTheRetentionInBatchesAndKeepsRecentOnes() {
+        for (int i = 0; i < 25; i++) {
+            jdbc.update("insert into processed_test.processed_events (consumer, event_id, processed_at) "
+                    + "values ('a', ?, now() - interval '8 days')", UUID.randomUUID());
+        }
+        for (int i = 0; i < 3; i++) {
+            jdbc.update("insert into processed_test.processed_events (consumer, event_id, processed_at) "
+                    + "values ('a', ?, now() - interval '1 day')", UUID.randomUUID());
+        }
+
+        int deleted = processed.deleteOlderThan(SCHEMA, java.time.Duration.ofDays(7), 10);   // 3 batches: 10, 10, 5
+
+        assertThat(deleted).isEqualTo(25);
+        assertThat(jdbc.queryForObject("select count(*) from processed_test.processed_events", Integer.class))
+                .isEqualTo(3);
+    }
+
+    @Test
+    void aDuplicateInsideTheRetentionWindowIsStillIgnoredAfterACleanup() {
+        UUID eventId = UUID.randomUUID();
+        AtomicInteger runs = new AtomicInteger();
+        processed.runOnce(SCHEMA, "a", eventId, runs::incrementAndGet);
+
+        processed.deleteOlderThan(SCHEMA, java.time.Duration.ofDays(7), 10);
+
+        assertThat(processed.runOnce(SCHEMA, "a", eventId, runs::incrementAndGet)).isFalse();
+        assertThat(runs).hasValue(1);
+    }
+
+    @Test
+    void theRetentionMustOutlastRedeliveriesSoItIsAtLeastADay() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ProcessedEventsProperties(
+                        java.time.Duration.ofHours(12), 1000, java.time.Duration.ofHours(1)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("at least");
+        assertThat(new ProcessedEventsProperties(java.time.Duration.ofDays(7), 1000, java.time.Duration.ofHours(1))
+                .retention()).isEqualTo(java.time.Duration.ofDays(7));
+    }
 }

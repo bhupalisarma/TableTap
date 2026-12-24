@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.tabletap.common.events.DomainEvent;
 import com.tabletap.common.events.EventEnvelope;
+import com.tabletap.common.events.EventTracing;
 import com.tabletap.common.persistence.ModuleSchema;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -30,12 +31,14 @@ public class ModuleOutbox {
     private final JdbcTemplate jdbc;
     private final JsonMapper jsonMapper;
     private final Runnable afterCommit;
+    private final EventTracing tracing;
 
-    ModuleOutbox(String schema, JdbcTemplate jdbc, JsonMapper jsonMapper, Runnable afterCommit) {
+    ModuleOutbox(String schema, JdbcTemplate jdbc, JsonMapper jsonMapper, Runnable afterCommit, EventTracing tracing) {
         this.schema = new ModuleSchema(schema).name(); // validated: it is interpolated into SQL
         this.jdbc = jdbc;
         this.jsonMapper = jsonMapper;
         this.afterCommit = afterCommit;
+        this.tracing = tracing;
     }
 
     public String schema() {
@@ -44,10 +47,17 @@ public class ModuleOutbox {
 
     /**
      * Records an event for publication. Must run inside the transaction that makes the business change:
-     * calling it without one is a bug and fails.
+     * calling it without one is a bug and fails. The current trace context, if any, is stored with the event
+     * so its handlers continue the same trace (DR-050).
      */
     public void append(EventEnvelope<? extends DomainEvent> event) {
         Objects.requireNonNull(event, "event");
+        if (event.traceparent() == null) {
+            String traceparent = tracing.currentTraceparent();
+            if (traceparent != null) {
+                event = event.withTraceparent(traceparent);
+            }
+        }
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Outbox append must run inside the business transaction");
         }

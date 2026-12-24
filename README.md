@@ -148,6 +148,7 @@ The app does not start unless a run-mode profile is active, and it says so in th
 | `TRACING_EXPORT_ENABLED` | no | `true` sends traces over OTLP; default `false` (trace IDs are still in logs and responses) |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | no | Where traces go, default `http://localhost:4318/v1/traces` (Jaeger) |
 | `TRACING_SAMPLING_PROBABILITY` | no | Share of traces kept, default `1.0` |
+| `TABLETAP_PROCESSEDEVENTS_RETENTION` | no | How long consumers remember handled event IDs to ignore duplicates, default `7d`, at least `1d` (DR-049) |
 
 ## Run locally (microservices mode)
 
@@ -208,7 +209,7 @@ Logs are in `logs/<service>.log`. In the `local` profile, emails (including dine
 ## Observability
 
 - **Logs:** one JSON object per line (Elastic Common Schema), with the request's trace ID.
-- **Traces:** W3C trace context through the gateway and the services. The trace ID is returned in `X-Trace-Id` and in every error's `traceId`. Traces are exported to Jaeger in microservices mode.
+- **Traces:** W3C trace context through the gateway and the services, and on into the handlers of the events a request causes (DR-050), so one order placement is one trace. The trace ID is returned in `X-Trace-Id` and in every error's `traceId`. Traces are exported to Jaeger in microservices mode.
 - **Metrics:** Prometheus text format at `/actuator/prometheus` on every service, with `Authorization: Bearer $METRICS_TOKEN`. No Prometheus or Grafana is part of the project; how to scrape and graph them is in `docs/DESIGN.md`, section 8.
 
 ## Load tests (k6)

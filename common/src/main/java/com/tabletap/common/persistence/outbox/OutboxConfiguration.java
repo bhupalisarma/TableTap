@@ -11,6 +11,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.tabletap.common.events.EventPublisher;
+import com.tabletap.common.events.EventTracing;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,8 +22,8 @@ public class OutboxConfiguration {
     @Bean
     OutboxRelay outboxRelay(ObjectProvider<ModuleOutbox> outboxes, EventPublisher publisher,
             PlatformTransactionManager transactionManager, JsonMapper jsonMapper, OutboxProperties properties,
-            Clock clock) {
+            Clock clock, ObjectProvider<EventTracing> tracing) {
         return new OutboxRelay(outboxes, publisher, new TransactionTemplate(transactionManager), jsonMapper,
-                properties, clock);
+                properties, clock, tracing.getIfAvailable(() -> EventTracing.NONE));
     }
 }

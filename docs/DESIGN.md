@@ -70,7 +70,7 @@ These are estimates from assumptions, not measurements. They size the design; se
 - Orders: 500 restaurants × 20 tables × 4 turns × 3 orders = 120,000 orders a day.
 - Bytes: an order row (about 300 B), 3 lines (about 200 B each) and 5 status-history rows (about 150 B each) come to about 1.65 KB per order, before indexes.
 - So about 200 MB a day, or about 72 GB a year, in ordering's database.
-- Published outbox rows are deleted after an hour. Idempotency keys are deleted after their retention period. Processed-event IDs are kept, one small row per event per consumer, and would need pruning at this scale (not done).
+- Published outbox rows are deleted after an hour. Idempotency keys are deleted after their retention period. Processed-event IDs are kept for 7 days and then deleted (DR-049).
 
 **What the estimate says:** the measured combined app on one laptop sustained 50 menu reads and 10 orders a second within the targets (section 9). That is above the estimated busiest-hour rate for 500 restaurants. But the test used 8 diners, not 17,000 WebSocket connections, and its single database was on the same machine. The WebSocket fan-out and the email rate are the parts not load-tested.
 
@@ -146,7 +146,8 @@ Every module with consumers keeps `processed_events` (duplicates ignored). Ident
   - *Transactional outbox:* the event is written with the change and relayed after commit, in order per module, until the broker confirms it.
   - *Unroutable events* stay in the outbox (DR-036).
   - *Failures:* an event that keeps failing for another reason is parked after 10 attempts, visible for investigation.
-  - *Delivery:* at least once. Consumers record event IDs and ignore duplicates (`processed_events`, in the same transaction as their effect).
+  - *Delivery:* at least once. Consumers record event IDs and ignore duplicates (`processed_events`, in the same transaction as their effect). The records are kept 7 days, far longer than any automatic redelivery (DR-049).
+  - *Tracing:* events carry the trace of the request that caused them, so the change and all its consequences are one trace (DR-050).
   - *Failed consumers:* messages are retried with backoff, then moved to the consumer's dead-letter queue (microservices mode).
 - **Idempotency:**
   - Order placement needs an `Idempotency-Key`. The same key with the same body returns the original order; the same key with a different body is refused.
@@ -165,6 +166,7 @@ Every module with consumers keeps `processed_events` (duplicates ignored). Ident
 | RabbitMQ down | Reported as the bus being unavailable: events wait in the outbox without spending attempts, requests still succeed | `RabbitUnavailableTest`, `OutboxRelayTest` |
 | An event published before its consumer's queue exists | Every service declares the whole topology; an unroutable event stays in the outbox and is retried | `LostEventsContainerTest` (RabbitMQ in WSL), `RabbitTopologyTest` |
 | An event delivered twice, also in parallel | Its effect happens once | `ProcessedEventsTest`, `EmailIdempotencyTest`, `RealtimeTest` |
+| A duplicate arriving after old records were cleaned up | Still ignored inside the 7-day window | `ProcessedEventsTest`, `ProcessedEventsCleanupTest` |
 | A consumer keeps failing | Retried with backoff, then dead-lettered without blocking other consumers | `RabbitEventBusContainerTest` (RabbitMQ in WSL) |
 | A consumer's service down | Its events wait in its queue | `RabbitEventBusContainerTest` |
 | Redis down | Cache misses, rate limits fall back to each instance, live updates stay local | `RedisUnavailableTest`, `GatewayRateLimitFallbackTest` |
@@ -189,7 +191,7 @@ Every module with consumers keeps `processed_events` (duplicates ignored). Ident
   `grep -h '"<trace-id>"' logs/*-service.log logs/gateway.log | jq -c '{t: ."@timestamp", svc: .service.name, msg: .message}'`
 
 **Traces** (DR-046).
-- Every request has a W3C trace that crosses the gateway and the services. Its ID is returned in `X-Trace-Id` and in `traceId` in every error, so a user's bug report leads straight to the trace and the log lines.
+- Every request has a W3C trace that crosses the gateway and the services, and continues into the handlers of the events it causes (DR-050). Its ID is returned in `X-Trace-Id` and in `traceId` in every error, so a user's bug report leads straight to the trace and the log lines.
 - *Microservices mode:* `scripts/start-microservices.sh` starts Jaeger on 127.0.0.1 and turns export on. To view: open http://localhost:16686, choose a service, or paste a trace ID.
 - *Combined mode:* set `TRACING_EXPORT_ENABLED=true`, and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` if the collector is not on `localhost:4318`.
 
@@ -761,7 +763,7 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - (a) The OpenTelemetry Java agent. It instruments more automatically, but it is a separate agent outside the brief's list, and it bypasses Spring's observation API, which the metrics already use.
   - (b) Zipkin. Jaeger is the brief's choice.
   - (c) Export always on. Found in this phase: with no collector listening, the exporter's retries and full queues took CPU from the app under load and logged errors. Export is opt-in, and a test proves no exporter exists when it is off.
-- **Limit:** a trace ends at the outbox. An event is relayed later, from another thread, so its consumers start new traces. The event ID (in the envelope and in each consumer's `processed_events`) links their work to the change, not the trace ID. Carrying the trace context in the event envelope would join them; it is not done.
+- **Limit (removed in Phase 8.6 by DR-050):** a trace ended at the outbox. An event is relayed later, from another thread, so its consumers started new traces.
 - **Cost:** spans are kept in memory by Jaeger and lost when it stops. That is enough for a local demonstration. A deployment would point `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` at a hosted collector.
 - **Tested:**
   - A `traceparent` is continued in `X-Trace-Id` and the error body.
@@ -793,3 +795,52 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - (b) Plain text locally and JSON in production. Then local logs could not be searched with the same tools, and trace IDs would be easy to miss.
 - **Cost:** console logs are harder to read by eye; `jq` helps. The test and demo helpers that read emails from the log still work, because they search the raw text.
 - **Tested:** a warning logged inside a request is one JSON object with level, service name and that request's trace ID (`ObservabilityTest`).
+
+### DR-049: Processed-event records are deleted after 7 days, in small batches (Phase 8.6, owner decision)
+- **Choice:**
+  - Every app runs a clean-up of the `processed_events` records its consumers keep (`ProcessedEventsCleanup` in `common`). It covers every module schema the app holds: all five in combined mode, one per service in microservices mode.
+  - It runs every hour (`tabletap.processed-events.interval`) and deletes records older than the retention window (`tabletap.processed-events.retention`, default 7 days, at least 1 day). The age is measured on the database's clock, which also stamps the records.
+  - It deletes oldest first, at most 1,000 rows per statement (`batch-size`). Each statement is its own short transaction, so the table is never locked for long and consumers keep inserting in between.
+  - Each module has a migration adding an index on `processed_at`, so a batch is found without scanning the table.
+- **Why 7 days is safe:** a record only has to outlast the time in which the same event can arrive again after it was handled. That time, from the current settings:
+
+| Source of a repeat delivery | How late it can come |
+|---|---|
+| In-memory bus retries (combined mode) | 4 attempts, 0.2 s, 0.4 s, 0.8 s apart: about 1.4 s |
+| RabbitMQ consumer retries | 4 attempts, 0.5 s, 1 s, 2 s apart: about 3.5 s (at the allowed maximum of 20 attempts and 10 s between them, under 3 minutes) |
+| The outbox publishes again because the transaction that marks an event published did not commit | The next relay run (1 s), or as soon as the database is back |
+| RabbitMQ redelivers a message that was handled but not yet acknowledged (the consumer stopped between commit and acknowledgement) | When that consumer's service is running again |
+
+  - *Failed handlings:* a handling that fails records nothing. Failed, dead-lettered or parked events can therefore be replayed at any age without being mistaken for duplicates.
+  - *Margin:* the automatic sources above take seconds to minutes. Seven days is several orders of magnitude longer.
+  - *When a duplicate could slip through:* only in an outage longer than 7 days in the middle of a hand-off (a service or its database down for over a week at that exact moment), or a manual replay of a message that had already been handled successfully. Operators replaying messages by hand should do it within the window. The minimum of one day stops the window from being set short enough to matter.
+- **Alternatives:**
+  - (a) Keep the records forever. At the estimated scale (section 2), that is one row per event per consumer, growing without end.
+  - (b) Partition the table by day and drop old partitions. Cheaper deletes, but more schema machinery than this load needs.
+  - (c) One `DELETE` of everything old. It could hold locks and produce a large transaction after a long pause.
+- **Tested:**
+  - Records older than the window are deleted in batches (25 rows in batches of 10) and recent ones kept.
+  - A duplicate arriving inside the window is still ignored after a clean-up, both in the unit test and in the app.
+  - The app's clean-up covers all five module schemas, and each has the index.
+  - A retention under one day is refused at startup.
+
+### DR-050: Events carry the trace of the request that caused them (Phase 8.6, owner decision)
+- **Choice:**
+  - *Writing:* when an event is written to the outbox, the current W3C trace context is stored in its envelope as `traceparent`, an optional field, so envelopes without it stay valid.
+  - *Handling:* both event buses (in-memory in combined mode, RabbitMQ in microservices mode) run each handler inside a consumer span, `event <type> <consumer>`. That span continues the event's trace.
+  - *Result:* the handler's log lines, its database and HTTP calls, and the events it writes in turn all carry the trace of the original request. One order placement is one trace, from the gateway through ordering and catalog to realtime's push.
+  - *Without a stored context:* an event that carries none (written before this change, or by a background job outside any request) starts a new trace.
+  - *Where it lives:* `EventTracing` in `common`, with Micrometer Tracing's `Tracer` and `Propagator`. It is off when an app has no tracer.
+- **This replaces the limit in DR-046.** There, a trace ended at the outbox.
+- **Alternatives:**
+  - (a) An AMQP message header. It would work only in microservices mode; the envelope works in both modes, and the outbox keeps it with the event.
+  - (b) Span links instead of parent and child. More precise for fan-out, but Jaeger shows linked spans as separate traces, which is what this change removes.
+- **Cost:**
+  - A trace now spans everything an order causes, so it stays open as long as the slowest consumer.
+  - An event handled after a long outage still joins its original trace, possibly hours later.
+  - A `traceparent` reveals only random trace and span IDs.
+- **Tested:**
+  - In combined mode, an order placed with a given trace produces an `OrderPlaced` event carrying that trace, handled in it.
+  - A kitchen rejection's trace appears in the log line written by catalog's stock-release handler.
+  - A request without an incoming trace passes its own trace on.
+  - In microservices mode, checked in Jaeger (Phase 8.6 log).

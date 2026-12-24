@@ -21,6 +21,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import com.tabletap.common.cache.CacheStore;
 import com.tabletap.common.events.EventHandler;
 import com.tabletap.common.events.EventSubscriptions;
+import com.tabletap.common.events.EventTracing;
 import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
 import com.tabletap.platform.inmemory.InMemoryRateLimiter;
@@ -78,9 +79,10 @@ public class MicroservicesModeConfiguration {
     @Bean
     RabbitEventConsumers rabbitEventConsumers(ObjectProvider<EventHandler<?>> handlers,
             ConnectionFactory connectionFactory, JsonMapper jsonMapper, MicroservicesProperties properties,
-            ApplicationContext applicationContext) {
+            ApplicationContext applicationContext, ObjectProvider<EventTracing> tracing) {
         RabbitEventConsumers consumers = new RabbitEventConsumers(() -> handlers.orderedStream().toList(),
-                connectionFactory, jsonMapper, properties.events());
+                connectionFactory, jsonMapper, properties.events(),
+                tracing.getIfAvailable(() -> EventTracing.NONE));
         consumers.setApplicationContext(applicationContext);
         return consumers;
     }

@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 
 import com.tabletap.common.cache.CacheStore;
 import com.tabletap.common.events.EventHandler;
+import com.tabletap.common.events.EventTracing;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
 import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.RealtimeBroadcaster;
@@ -22,8 +23,9 @@ public class InMemoryModeConfiguration {
 
     @Bean
     InMemoryEventBus eventPublisher(ObjectProvider<EventHandler<?>> handlers, JsonMapper jsonMapper,
-            InMemoryProperties properties) {
-        return new InMemoryEventBus(() -> handlers.orderedStream().toList(), jsonMapper, properties.events());
+            InMemoryProperties properties, ObjectProvider<EventTracing> tracing) {
+        return new InMemoryEventBus(() -> handlers.orderedStream().toList(), jsonMapper, properties.events(),
+                tracing.getIfAvailable(() -> EventTracing.NONE));
     }
 
     @Bean

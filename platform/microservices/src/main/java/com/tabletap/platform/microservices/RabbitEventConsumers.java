@@ -15,6 +15,7 @@ import org.springframework.context.SmartLifecycle;
 
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventHandler;
+import com.tabletap.common.events.EventTracing;
 
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,6 +35,7 @@ public class RabbitEventConsumers implements SmartLifecycle {
     private final ConnectionFactory connectionFactory;
     private final JsonMapper jsonMapper;
     private final MicroservicesProperties.Events settings;
+    private final EventTracing tracing;
     private final List<SimpleMessageListenerContainer> containers = new ArrayList<>();
     private volatile boolean running;
     private org.springframework.context.ApplicationContext applicationContext;
@@ -45,6 +47,13 @@ public class RabbitEventConsumers implements SmartLifecycle {
 
     public RabbitEventConsumers(Supplier<List<EventHandler<?>>> handlers, ConnectionFactory connectionFactory,
             JsonMapper jsonMapper, MicroservicesProperties.Events settings) {
+        this(handlers, connectionFactory, jsonMapper, settings, EventTracing.NONE);
+    }
+
+    /** @param tracing runs each handler in a span continuing the event's trace (DR-050) */
+    public RabbitEventConsumers(Supplier<List<EventHandler<?>>> handlers, ConnectionFactory connectionFactory,
+            JsonMapper jsonMapper, MicroservicesProperties.Events settings, EventTracing tracing) {
+        this.tracing = tracing;
         this.handlers = handlers;
         this.connectionFactory = connectionFactory;
         this.jsonMapper = jsonMapper;
@@ -92,7 +101,7 @@ public class RabbitEventConsumers implements SmartLifecycle {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void deliver(EventHandler handler, JavaType type, Message message) {
         EventEnvelope<?> event = jsonMapper.readValue(message.getBody(), type);
-        handler.handle(event);
+        tracing.handleInTrace(event, handler.consumerName(), () -> handler.handle(event));
     }
 
     @Override

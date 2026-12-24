@@ -19,6 +19,7 @@ import com.tabletap.common.events.DomainEvent;
 import com.tabletap.common.events.EventBusUnavailableException;
 import com.tabletap.common.events.EventEnvelope;
 import com.tabletap.common.events.EventPublisher;
+import com.tabletap.common.events.EventTracing;
 import com.tabletap.common.events.KnownEvents;
 
 import tools.jackson.databind.JavaType;
@@ -44,6 +45,7 @@ public class OutboxRelay implements SmartLifecycle {
     private final JsonMapper jsonMapper;
     private final OutboxProperties properties;
     private final Clock clock;
+    private final EventTracing tracing;
     private final AtomicBoolean wakeUpQueued = new AtomicBoolean();
     private volatile ScheduledExecutorService executor;
     private long runs;
@@ -51,6 +53,12 @@ public class OutboxRelay implements SmartLifecycle {
 
     public OutboxRelay(ObjectProvider<ModuleOutbox> outboxes, EventPublisher publisher, TransactionTemplate transactions,
             JsonMapper jsonMapper, OutboxProperties properties, Clock clock) {
+        this(outboxes, publisher, transactions, jsonMapper, properties, clock, EventTracing.NONE);
+    }
+
+    public OutboxRelay(ObjectProvider<ModuleOutbox> outboxes, EventPublisher publisher, TransactionTemplate transactions,
+            JsonMapper jsonMapper, OutboxProperties properties, Clock clock, EventTracing tracing) {
+        this.tracing = tracing;
         this.outboxes = outboxes;
         this.publisher = publisher;
         this.transactions = transactions;
@@ -61,7 +69,7 @@ public class OutboxRelay implements SmartLifecycle {
 
     /** Creates the outbox for a module schema. */
     public ModuleOutbox outboxFor(String schema, JdbcTemplate jdbc) {
-        return new ModuleOutbox(schema, jdbc, jsonMapper, this::wakeUp);
+        return new ModuleOutbox(schema, jdbc, jsonMapper, this::wakeUp, tracing);
     }
 
     /** Asks for a run soon; several requests before the run starts collapse into one. */

@@ -1,5 +1,6 @@
 package com.tabletap.common.persistence;
 
+import java.time.Duration;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -39,6 +40,26 @@ public class ProcessedEvents {
             action.run();
             return true;
         }));
+    }
+
+    /**
+     * Deletes this schema's records older than {@code retention} (by the database's clock, which also stamps
+     * them), in batches of at most {@code batchSize} rows, each its own short statement: the table is never
+     * locked for long, and inserts carry on in between (DR-049).
+     *
+     * @return rows deleted
+     */
+    public int deleteOlderThan(ModuleSchema schema, Duration retention, int batchSize) {
+        String sql = "delete from " + schema.name() + ".processed_events where (consumer, event_id) in ("
+                + "select consumer, event_id from " + schema.name() + ".processed_events "
+                + "where processed_at < now() - make_interval(secs => ?) order by processed_at limit ?)";
+        int total = 0;
+        int deleted;
+        do {
+            deleted = jdbc.update(sql, (double) retention.toSeconds(), batchSize);
+            total += deleted;
+        } while (deleted == batchSize);
+        return total;
     }
 
     public boolean isProcessed(ModuleSchema schema, String consumer, UUID eventId) {
