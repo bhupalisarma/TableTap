@@ -170,6 +170,43 @@ public abstract class ApiTestBase {
         var user = session.body().get("user");
         return new Staff(email, UUID.fromString(user.get("id").asString()),
                 RestaurantId.of(UUID.fromString(user.get("restaurantId").asString())),
-                session.text("accessToken"), session.text("refreshToken"));
+                session.text("accessToken"), refreshCookie(session));
+    }
+
+    /** The refresh-token cookie's name, and the header refresh and logout require (DR-051). */
+    protected static final String REFRESH_COOKIE = "tabletap_refresh";
+    protected static final Map<String, String> CSRF_HEADER = Map.of("X-Requested-With", "XMLHttpRequest");
+
+    /** The refresh-token cookie's full Set-Cookie header in a response, or null. */
+    protected static String refreshSetCookie(TestApi.Response response) {
+        return response.headers().allValues("Set-Cookie").stream()
+                .filter(c -> c.startsWith(REFRESH_COOKIE + "=")).findFirst().orElse(null);
+    }
+
+    /** The refresh token a response set in its cookie, or null. */
+    protected static String refreshCookie(TestApi.Response response) {
+        String header = refreshSetCookie(response);
+        if (header == null) {
+            return null;
+        }
+        String value = header.substring(REFRESH_COOKIE.length() + 1, header.indexOf(';'));
+        return value.isEmpty() ? null : value;
+    }
+
+    /** POSTs to refresh as the browser does: the token in the cookie, plus the CSRF header. */
+    protected TestApi.Response refresh(String refreshToken) {
+        return refresh(refreshToken, Map.of());
+    }
+
+    protected TestApi.Response refresh(String refreshToken, Map<String, String> extraHeaders) {
+        Map<String, String> headers = new java.util.HashMap<>(CSRF_HEADER);
+        headers.put("Cookie", REFRESH_COOKIE + "=" + refreshToken);
+        headers.putAll(extraHeaders);
+        return api.post("/api/v1/auth/refresh", Map.of(), null, headers);
+    }
+
+    protected TestApi.Response logout(String refreshToken) {
+        return api.post("/api/v1/auth/logout", Map.of(), null,
+                Map.of("X-Requested-With", "XMLHttpRequest", "Cookie", REFRESH_COOKIE + "=" + refreshToken));
     }
 }

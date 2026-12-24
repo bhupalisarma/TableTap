@@ -43,3 +43,55 @@ jobs:
           name: test-reports
           path: '**/target/surefire-reports/'
           retention-days: 7
+
+  # The image Render builds (Dockerfile, DR-053). Docker is not needed on developer machines; it is built here.
+  backend-image:
+    name: Backend image builds and starts in 512 MB
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: tabletap
+          POSTGRES_USER: tabletap
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tabletap" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build -t tabletap:ci .
+
+      - name: The production profile refuses to start without its settings
+        run: |
+          set +e
+          output=$(docker run --rm --memory=512m tabletap:ci 2>&1)
+          code=$?
+          set -e
+          echo "$output" | grep -A3 "production configuration is incomplete" || true
+          test "$code" -ne 0
+          echo "$output" | grep -q "missing: DB_URL, DB_USERNAME, DB_PASSWORD, JWT_PRIVATE_KEY"
+
+      # The local profile here: the CI database has no SSL, which the production profile requires. The image,
+      # its JVM memory limits and the start-up are what this step checks.
+      - name: Starts within 512 MB and answers the health check and keep-alive
+        run: |
+          docker run -d --name app --memory=512m --network host \
+            -e SPRING_PROFILES_ACTIVE=combined,local -e PORT=10000 \
+            -e DB_URL=jdbc:postgresql://localhost:5432/tabletap -e DB_USERNAME=tabletap -e DB_PASSWORD=ci-only-password \
+            tabletap:ci
+          for i in $(seq 1 120); do
+            curl -sf http://localhost:10000/actuator/health/readiness > /dev/null && break
+            sleep 2
+          done
+          curl -sf http://localhost:10000/actuator/health/readiness
+          test "$(curl -sf http://localhost:10000/keepalive)" = "ok"
+          docker stats --no-stream app
+
+      - name: App log
+        if: always()
+        run: docker logs app 2>&1 | tail -60 || true

@@ -41,14 +41,6 @@ final class IdentityDtos {
         }
     }
 
-    record RefreshRequest(@NotBlank @Size(max = 128) String refreshToken) {
-
-        @Override
-        public String toString() {
-            return "RefreshRequest[redacted]";
-        }
-    }
-
     record InviteRequest(@NotBlank @Email @Size(max = 254) String email, @NotNull Role role) {
     }
 
@@ -95,11 +87,12 @@ final class IdentityDtos {
     }
 
     /** Returned on sign-up, login, refresh and invitation acceptance. */
-    record SessionResponse(String accessToken, String tokenType, long expiresIn, String refreshToken, StaffView user) {
+    /** The refresh token is not in the body: it is set as an HttpOnly cookie (DR-051). */
+    record SessionResponse(String accessToken, String tokenType, long expiresIn, StaffView user) {
 
         static SessionResponse of(StaffService.Session session) {
             return new SessionResponse(session.accessToken().value(), "Bearer", session.accessToken().expiresIn(),
-                    session.refreshToken(), StaffView.of(session.user()));
+                    StaffView.of(session.user()));
         }
 
         @Override

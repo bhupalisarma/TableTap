@@ -2,13 +2,20 @@ import type { SessionResponse } from "./types";
 import { apiUrl } from "./config";
 
 /**
- * Staff tokens (DR-041). The access token (15 minutes) lives only in memory. The refresh token is kept in
- * sessionStorage, so a reload in the same tab stays signed in, while closing the tab ends it. It is rotated
- * on every refresh, and the backend revokes the whole login if an old one is replayed.
+ * Staff tokens (DR-041, DR-051). The access token (15 minutes) lives only in memory and is sent as a Bearer
+ * header. The refresh token is an HttpOnly cookie the backend sets on sign-in and rotates on every refresh:
+ * no script, this one included, can read it. Refresh and logout carry X-Requested-With, which the backend
+ * requires against cross-site requests.
+ *
+ * localStorage keeps only a hint that a sign-in happened, so pages don't try a refresh for diners or
+ * signed-out visitors. It is not a secret: without the cookie it is worth nothing.
  */
-const REFRESH_KEY = "tabletap.staff.refreshToken";
+const SIGNED_IN_HINT = "tabletap.staff.signedIn";
 /** Refresh this long before the access token expires. */
 const REFRESH_MARGIN_MS = 60_000;
+/** Tabs share the cookie, so they refresh one at a time (a parallel refresh would look like token theft). */
+const REFRESH_LOCK = "tabletap.staff.refresh";
+const CSRF_HEADER = { "X-Requested-With": "XMLHttpRequest" };
 
 let accessToken: string | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -18,7 +25,7 @@ const signOutListeners = new Set<() => void>();
 
 function storage(): Storage | null {
   try {
-    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+    return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
     return null;
   }
@@ -32,39 +39,42 @@ function schedule(expiresInSeconds: number) {
   refreshTimer = setTimeout(() => void staffAuth.refresh(), delay);
 }
 
+/** Runs one refresh at a time across this browser's tabs (Web Locks), or directly where unsupported. */
+function acrossTabs<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request(REFRESH_LOCK, task) : task();
+}
+
 export const staffAuth = {
   accessToken(): string | null {
     return accessToken;
   },
 
-  hasRefreshToken(): boolean {
-    return !!storage()?.getItem(REFRESH_KEY);
+  /** True if this browser signed in before; only then is a refresh worth trying. */
+  maybeSignedIn(): boolean {
+    return storage()?.getItem(SIGNED_IN_HINT) === "1";
   },
 
   /** After sign-in, sign-up, invitation accept or refresh. */
   start(session: SessionResponse) {
     accessToken = session.accessToken;
-    storage()?.setItem(REFRESH_KEY, session.refreshToken);
+    storage()?.setItem(SIGNED_IN_HINT, "1");
     schedule(session.expiresIn);
     tokenListeners.forEach((l) => l());
   },
 
-  /** Rotates the refresh token for a new access token. One refresh at a time; false if signed out. */
+  /** Trades the refresh cookie for a new access token. One refresh at a time; false if signed out. */
   refresh(): Promise<boolean> {
     if (inFlight) {
       return inFlight;
     }
-    const refreshToken = storage()?.getItem(REFRESH_KEY);
-    if (!refreshToken) {
-      return Promise.resolve(false);
-    }
     inFlight = (async () => {
       try {
-        const response = await fetch(apiUrl("/api/v1/auth/refresh"), {
+        const response = await acrossTabs(() => fetch(apiUrl("/api/v1/auth/refresh"), {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken }),
-        });
+          credentials: "same-origin",
+          headers: CSRF_HEADER,
+        }));
         if (!response.ok) {
           // A network error is not a sign-out; a refused token is.
           if (response.status === 401 || response.status === 400) {
@@ -85,9 +95,9 @@ export const staffAuth = {
 
   /** Forgets both tokens (sign-out, or a refresh token the server refused). */
   clear() {
-    const hadSession = accessToken !== null || staffAuth.hasRefreshToken();
+    const hadSession = accessToken !== null || staffAuth.maybeSignedIn();
     accessToken = null;
-    storage()?.removeItem(REFRESH_KEY);
+    storage()?.removeItem(SIGNED_IN_HINT);
     if (refreshTimer) {
       clearTimeout(refreshTimer);
       refreshTimer = null;
@@ -97,20 +107,13 @@ export const staffAuth = {
     }
   },
 
-  /** Revokes the refresh token on the server, then forgets both tokens. */
+  /** Revokes the refresh token on the server (which also clears the cookie), then forgets the access token. */
   async logout() {
-    const refreshToken = storage()?.getItem(REFRESH_KEY);
     staffAuth.clear();
-    if (refreshToken) {
-      try {
-        await fetch(apiUrl("/api/v1/auth/logout"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken }),
-        });
-      } catch {
-        // Signed out locally either way; the refresh token expires on its own.
-      }
+    try {
+      await fetch(apiUrl("/api/v1/auth/logout"), { method: "POST", credentials: "same-origin", headers: CSRF_HEADER });
+    } catch {
+      // Signed out locally either way; the refresh token expires on its own.
     }
   },
 

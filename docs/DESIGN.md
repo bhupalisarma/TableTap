@@ -179,6 +179,9 @@ Every module with consumers keeps `processed_events` (duplicates ignored). Ident
 | Catalog's response to a reservation lost | The retry reserves once; stock held by an abandoned placement is given back | `CatalogOutageTest`, `StockReservationsTest` |
 | An old QR code after rotation | Refused; live connections at that table cut off | `TablesTest`, `DinerSignInTest`, `RealtimeTest` |
 | A dish save failing part-way | Nothing saved | `DishSaveTest` |
+| A production setting missing or unsafe (no SSL, console email, throwaway keys) | The app refuses to start and names every problem | `ProductionSettingsCheckTest`; the CI image job |
+| A page on another site posting to refresh or logout | Refused without the custom header; the cookie is SameSite=Strict | `RefreshCookieTest` |
+| A script on the page looking for the refresh token | Not readable: HttpOnly cookie, nothing in storage | `staff-session.spec.ts` (Playwright) |
 | Overload (more requests than the machine can serve) | Latency grows and k6 drops iterations; no wrong results. In an earlier, discarded run, one request got a `500` when the 10-connection database pool ran out. Stock stays exact. | k6 runs 2 and 3 (section 9) |
 
 ## 8. Observability
@@ -277,7 +280,7 @@ Each run signs in 8 diners. With the default limit of 20 email codes per IP per 
 
 Each record states the choice, the alternative, why, and what it costs. Records are added when a decision is made and are not rewritten later; a reversal gets a new record that points back.
 
-### DR-001: Refresh tokens in the JSON body, not cookies (Phase 1)
+### DR-001: Refresh tokens in the JSON body, not cookies (Phase 1; replaced by DR-051 in Phase 9a)
 - **Choice:** the login, refresh and accept-invitation responses return the refresh token in the JSON body; the client stores it and sends it back in the body of `/api/v1/auth/refresh` and `/logout`.
 - **Alternative:** an `HttpOnly`, `Secure`, `SameSite` cookie scoped to the refresh path.
 - **Why:** the frontend (Vercel) and backend (Render) are on different sites. A cookie would have to be `SameSite=None`, which makes it a third-party cookie, and browsers increasingly block those. Using no cookies also means no CSRF protection is needed.
@@ -722,7 +725,7 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Alternative:** put the counts in the list response. That changes the shared page format, and counting for every page fetch is wasted work.
 - **Tested:** see the Phase 6.8 log.
 
-### DR-041: Where the frontend keeps tokens (Phase 7)
+### DR-041: Where the frontend keeps tokens (Phase 7; for staff, replaced by DR-051 in Phase 9a)
 - **Choice:** the staff access token (15 minutes) is kept only in memory. The staff refresh token is kept in `sessionStorage`, so a reload in the same tab stays signed in: the app trades it for a new access token, then restores the user with `GET /api/v1/staff/me`. Closing the tab ends the session. The access token is refreshed a minute before it expires and after any 401, one refresh at a time, and the realtime connection reconnects with the new token. Sign out calls `logout`, which revokes the refresh token on the server. A diner has no refresh token, only a 3-hour diner token: it is kept in `sessionStorage` under the table's QR token, so a reload keeps the diner at the table without a new email code.
 - **Alternatives:** (a) an httpOnly cookie for the refresh token. This is the safest option against script injection, but the API returns refresh tokens in the JSON body and has no cookie support, and this phase does not change the backend. (b) `localStorage`. It survives closing the browser, so a stolen token works for longer, and every tab shares one session. Not used. (c) Memory only. Every reload would sign staff out and send diners back to the email code (rate-limited), which is not workable on phones.
 - **Why:** of the options the current API allows, `sessionStorage` keeps the token for the tab's lifetime only and is not shared with other tabs.
@@ -747,7 +750,7 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Alternatives:** (a) keep three requests (Phase 7). A failure part-way left a half-saved dish, for example new details with the old stock. (b) Make `PUT /items/{id}` accept availability and stock too. That changes what an existing endpoint does: its callers and tests rely on it never touching stock.
 - **Tested:** all fields saved together. Stock kept unless `updateStock`, and `null` stops tracking it. `clearVeg` clears the type, and `veg` with `clearVeg` is refused without changing anything. A failure at the last step (writing the event, forced by a test-only database trigger) leaves the details, switch, stock and menu version as they were. Exactly one event per real change of orderability, with the right reason. Another restaurant's owner, or a section of another restaurant, gets 404. Kitchen gets 403, and no token gets 401. The owner Playwright flow edits a dish through it.
 
-### DR-045: The refresh token moves to an httpOnly cookie in Phase 9 (decided after Phase 7 review)
+### DR-045: The refresh token moves to an httpOnly cookie in Phase 9 (decided after Phase 7 review; done in Phase 9a, DR-051)
 - **Decision:** DR-041 (the refresh token kept in `sessionStorage`) stays as it is for now. In Phase 9, when the frontend and backend are deployed on their real origins, the refresh token moves to an httpOnly, Secure, SameSite cookie set by the backend, and the frontend stops handling it.
 - **Why later:** the cookie's attributes and CORS settings depend on the deployed origins (Vercel and Render), which are chosen in Phase 9.
 - **Decided by:** the owner, when approving Phase 7.
@@ -844,3 +847,132 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - A kitchen rejection's trace appears in the log line written by catalog's stock-release handler.
   - A request without an incoming trace passes its own trace on.
   - In microservices mode, checked in Jaeger (Phase 8.6 log).
+
+### DR-051: The staff refresh token is an HttpOnly cookie on the frontend's own domain (Phase 9a, owner decision; replaces DR-001 and, for staff, DR-041)
+- **Choice:**
+  - *Setting the cookie:* sign-up, login, invitation accept and refresh set the refresh token as `tabletap_refresh`, with these flags:
+    - `HttpOnly`: no script can read it.
+    - `Secure`.
+    - `SameSite=Strict`.
+    - `Path=/api/v1/auth`: the browser sends it only to the auth endpoints.
+    - `Max-Age` = the refresh token's lifetime (14 days).
+  - *Rotation and logout:* refresh rotates it. Logout revokes the whole login and clears it. A refused refresh also clears it.
+  - *Response bodies:* the token is no longer in any response body. Refresh and logout no longer read one from the request body either.
+  - *Access token:* unchanged. It stays in memory only and travels as a `Bearer` header.
+  - *Diners:* also unchanged. They have no refresh token, only the 3-hour diner token in `sessionStorage` (DR-041).
+- **How the cookie stays first-party:**
+  - The frontend and backend are on different sites (Vercel and Render).
+  - The browser reaches the API through the frontend's own domain: Vercel rewrites `/api/*` to Render (DR-052). The cookie therefore belongs to the frontend's domain, and `SameSite=Strict` holds.
+  - This removes DR-001's reason for avoiding cookies: a cross-site cookie would have needed `SameSite=None`.
+- **CSRF:**
+  - Refresh and logout also require an `X-Requested-With` header, any non-empty value. Otherwise they answer `403 CSRF_HEADER_REQUIRED` and touch nothing.
+  - A page on another site cannot add a custom header without a CORS preflight. The backend's CORS rules don't allow this header, and the browser calls the API same-origin anyway.
+  - Together with `SameSite=Strict`, a forged request carries either no cookie or no header.
+- **Frontend:**
+  - *Signed-in hint:* `staffAuth` no longer stores any token. `localStorage` keeps only a "signed in before" hint, so a page tries a refresh only when one can work; diners and visitors never call it. The hint is worthless without the cookie.
+  - *Refreshes across tabs:* tabs now share one login, because the cookie is per browser. They refresh one at a time through the browser's Web Locks API, because two parallel refreshes would look like a replayed token and revoke the login (DR-001's theft detection).
+  - *Lifetime:* closing the tab no longer signs staff out. The cookie lasts as long as the refresh token. This suits kitchen and waiter tablets that stay signed in.
+- **Alternatives:**
+  - (a) Keep `sessionStorage` (DR-041). A script injection could read the token.
+  - (b) A cookie straight from Render's domain. That is third-party, needing `SameSite=None`, which browsers increasingly block.
+  - (c) The `Origin` header instead of a custom header. It is absent on some same-origin requests, and checking it would depend on the proxy.
+- **Breaking change:** the `refreshToken` field is gone from the auth responses. The repo's only client is the frontend, so nothing else needed changing.
+- **Tested:**
+  - `RefreshCookieTest` (6 tests):
+    - sign-up, login and accept set the cookie with every flag, and no body contains the token;
+    - refresh works with the cookie and the header, and rotates the cookie;
+    - without the cookie, refresh fails, even when the old body field is sent;
+    - without the header, refresh and logout are refused and change nothing;
+    - logout clears the cookie and revokes the token;
+    - a refused refresh clears the cookie.
+  - The existing auth tests (rotation, theft detection, concurrency, deactivation) now use the cookie.
+  - In Chromium, the Playwright flow `staff-session.spec.ts` shows:
+    - the cookie's flags;
+    - no script can see it;
+    - a reload refreshes with the header and rotates it;
+    - signing out removes it.
+
+### DR-052: The frontend on Vercel: `/api` through a rewrite, the WebSocket direct to Render (Phase 9a)
+- **Choice:**
+  - *Config file:* `frontend/vercel.json` sets the Vite build (`npm ci`, `npm run build:vercel`, `dist`).
+  - *Rewrites, first match wins:*
+    1. `/api/:path*` goes to `https://<render host>/api/:path*`.
+    2. Then the single-page-app fallback: `/(.*)` to `/index.html`, so deep links like `/invite?token=…` and `/t/<token>` work. Vercel serves real files before rewrites, so the built assets are unaffected.
+  - *Security headers:* static responses get `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Built assets are cached as immutable.
+  - *Frontend code:* the app calls the API on its own origin. It opens the WebSocket at `VITE_WS_URL`, Render directly, authorised with the access token as before. `VITE_API_URL` is gone.
+- **What Vercel's documentation says** (read 2026-12-24, rewrites and limits pages):
+  - Rewrites to external origins are supported and forward the request.
+  - They wait at most 120 seconds.
+  - They honour the origin's `Cache-Control` headers, which is on by default for new projects. The backend sends `no-store` on every API response, and `KeepAliveTest` checks this, so nothing is cached.
+  - The visitor's IP is forwarded in `X-Forwarded-For` and `X-Real-IP`.
+  - The first matching rewrite wins.
+  - Files win over rewrites.
+  - `vercel.json` has no environment variables in rewrite destinations. A `vercel.ts` file could have them, but it needs a package outside the approved stack.
+- **Not stated in the documentation, so checked after the first deploy (DEPLOY.md step 4):**
+  - whether `Set-Cookie` passes through external rewrites unchanged;
+  - WebSocket support through rewrites. Not relied on: the WebSocket goes direct.
+- **The backend address in two places:** the Render host is written once in `vercel.json` (a placeholder until deployment) and once in `VITE_WS_URL`. The Vercel build runs `tools/check-deploy-config.mjs` first. It refuses to build if:
+  - the placeholder is still there;
+  - `VITE_WS_URL` is missing or not `wss://`;
+  - the two hosts differ;
+  - the `/api` rewrite is not ahead of the fallback.
+
+  A guessed `onrender.com` name in the repo could have sent passwords to someone else's service, hence the placeholder.
+- **Tested:** Vitest tests (4) on the check and on the committed `vercel.json`, and 3 on the addresses the app uses. The rewrite itself only runs on Vercel.
+- **Cost:**
+  - Every API call makes one more hop, through Vercel.
+  - The per-IP rate limits may see Vercel's addresses instead of visitors' (DEPLOY.md section 4: open point).
+
+### DR-053: Production profile, startup check and the Render image (Phase 9a)
+- **Configuration from the environment only:**
+  - `combined,prod` reads every value from environment variables (DEPLOY.md lists them).
+  - `ProductionSettingsCheck`, run before anything starts, refuses to start and names every problem at once if:
+    - a required variable is missing;
+    - `DB_URL` does not require SSL;
+    - the CORS origin is not an exact `https://` origin;
+    - the frontend URL is not `https://`;
+    - the metrics token is under 32 characters;
+    - a development helper is on (throwaway keys, the console email sender that logs sign-in codes, trace export, API docs).
+
+    It reads values the way the app binds them, so relaxed names like `TABLETAP_IDENTITY_DEVSECRETS` are caught too.
+- **Database:**
+  - Neon's direct connection with SSL, and a pool of 5 connections.
+  - Hikari waits up to 10 s for a connection, which leaves time for Neon to wake a suspended compute.
+  - Connections above the minimum of one close after 5 idle minutes.
+  - The size is a choice for one instance with 0.1 CPU, not a measurement. Neon's smallest compute allows about 105 direct connections.
+- **Migrations:** Flyway runs for every module at each startup, before JPA and before the app takes traffic. This was already the case. Neon recommends a direct connection for migrations, and its pooler does not support the session-level advisory locks Flyway uses, so the app does not use the pooled host.
+- **Image:**
+  - A root `Dockerfile`: a multi-stage build with the Maven wrapper, a JRE runtime image, a non-root user and `SPRING_PROFILES_ACTIVE=combined,prod`.
+  - Render sets `PORT`, which the app already reads.
+  - The health check path is `/actuator/health/readiness`.
+  - `.dockerignore` keeps `.env*`, logs, keys, the frontend and the docs out of the build.
+- **Memory, for a 512 MB instance:**
+  - *JVM limits:* serial collector, heap 128–224 MB, metaspace up to 160 MB, compiled code 64 MB, 512 KB thread stacks, direct buffers 32 MB. Out of memory exits the process, so Render restarts it. Tomcat is limited to 50 threads.
+  - *Measured on this laptop,* with exactly these flags and the JVM limited to one processor, running the five Playwright flows:
+    - resident memory peaked at 397 MB, sampled every second;
+    - the app was ready 20 s after starting.
+
+    That is not Render. Its 0.1 CPU will start much more slowly, and the startup time there is not measured.
+  - *How the cap was chosen:* the first attempt, with a 256 MB heap cap on all 12 cores, peaked at 464 MB. Native memory tracking then showed 142 MB of heap in use, so the cap went down to 224 MB.
+- **CI:**
+  - The developer machine has no Docker, so GitHub Actions builds the image. It checks that the image refuses to start in production without its settings, and that it starts with 512 MB of memory and answers the health check and `/keepalive` (job `backend-image`).
+  - That job runs with the local profile, because the CI database has no SSL.
+  - It has not run yet, because nothing is pushed.
+- **Alternatives:**
+  - (a) Buildpacks instead of a Dockerfile. The brief names a Dockerfile.
+  - (b) Percentage-based JVM memory. It is harder to reason about against a fixed 512 MB, and it can't be reproduced outside a container.
+
+### DR-054: A tiny keep-alive endpoint, and what keeping the app awake costs (Phase 9a)
+- **Choice:**
+  - `GET /keepalive` answers `ok` (2 bytes, `text/plain`, `no-store`).
+  - It needs no token, touches no database, reveals nothing, and is hidden from the API docs.
+  - An external cron pings Render directly every 10 minutes, since Render's free service sleeps after 15 minutes without traffic.
+- **Why not the health endpoint:**
+  - Readiness also answers without a token. But the brief asked for an endpoint whose answer stays a few bytes, whatever health details are added later.
+  - The keep-alive endpoint also keeps a cron service's checks out of health monitoring.
+- **Cost, from the providers' documentation (not measured):**
+  - Neon's free plan has 100 CU-hours a month. A 0.25 CU compute that never sleeps uses about 186 of them.
+  - The app's timers (outbox backstop every second, abandoned-placement sweep every minute) keep the database busy while the app is awake.
+  - A 24-hour keep-alive would therefore very likely exhaust Neon's free compute around mid-month.
+  - DEPLOY.md section 4 lists the options. The schedule is the owner's decision.
+- **Tested:** `KeepAliveTest` covers the answer, the missing token, the content type and `no-store`. It also checks that API responses, login included, are `no-store`, so Vercel's rewrite cannot cache them.

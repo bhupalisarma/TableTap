@@ -1,6 +1,66 @@
 # Phase log
 
-## Phase 8.6: Processed-event clean-up and traces through events (waiting for review)
+## Phase 9a: Ready for production deployment (waiting for review)
+
+Code and documents only. Nothing was deployed or pushed. Hosting as in the brief: the combined app on Render, PostgreSQL on Neon, the frontend on Vercel.
+
+### 1. The refresh token in an HttpOnly cookie (DR-051, replacing DR-001 and DR-041 for staff)
+- **Cookie:** sign-up, login, invitation accept and refresh set `tabletap_refresh` with HttpOnly, Secure, SameSite=Strict, Path `/api/v1/auth` and Max-Age 14 days. Logout revokes the token and clears the cookie, and so does a refused refresh.
+- **Bodies:** no response body has `refreshToken` any more, and the old body field is ignored.
+- **CSRF:** refresh and logout also require `X-Requested-With`, or answer `403 CSRF_HEADER_REQUIRED`.
+- **Frontend:** stores no token. A `localStorage` hint says only whether to try a refresh. Tabs refresh one at a time (Web Locks), since they now share the login.
+- **Tests:**
+  - 6 new backend tests in `RefreshCookieTest`.
+  - The existing auth tests now go through the cookie.
+  - A new Playwright flow, `staff-session.spec.ts`, checks the cookie's flags, that no script can read it, a reload with refresh and rotation, and that signing out removes it.
+
+### 2. Production configuration (DR-053, DR-054)
+- **Startup check:** with `combined,prod`, `ProductionSettingsCheck` stops the app before anything starts, naming every missing or unsafe setting: database (SSL required), JWT key, OTP secret, SMTP, sender, metrics token, CORS origin and frontend URL. It also refuses the development helpers.
+- **Profile:**
+  - Neon's direct connection with a pool of 5.
+  - Tomcat limited to 50 threads.
+  - Trace export fixed off.
+  - Migrations still run at every startup.
+- **Image:**
+  - A root `Dockerfile` for Render: it reads `PORT`, the health check path is `/actuator/health/readiness`, and the JVM's memory areas are capped for 512 MB.
+  - Measured here, one processor, the five Playwright flows: peak resident memory 397 MB, ready in 20 s. Not measured on Render's 0.1 CPU.
+- **CI:** a new GitHub Actions job builds the image, checks that production refuses to start without its settings, and starts it with 512 MB. It has not run, since nothing is pushed.
+- **Keep-alive:** `GET /keepalive` answers `ok` (2 bytes), without a token or database access.
+- **Demo data:** `scripts/demo-data.sh` still refuses any host but localhost.
+- **Tests:** `ProductionSettingsCheckTest` (7) runs against the real configuration files. `KeepAliveTest` (2) also checks that API responses are `no-store`.
+
+### 3. Frontend production build (DR-052)
+- **Rewrites:** `frontend/vercel.json` sets the build. `/api/*` is rewritten to Render, then the single-page-app fallback lets `/invite` and `/t/<token>` deep links load.
+- **WebSocket:** goes to Render directly at `VITE_WS_URL`. `VITE_API_URL` is gone.
+- **Backend host:** `vercel.json` cannot read environment variables, so the Render host is a placeholder replaced at deployment. `npm run build:vercel` refuses to build if it is still the placeholder, or if it and `VITE_WS_URL` disagree.
+- **Vercel's documentation:** what it says, and what it doesn't (Set-Cookie through rewrites, WebSocket), is recorded in DR-052. The unstated parts are checked after deploying.
+
+### 4. docs/DEPLOY.md
+- Every Render and Vercel variable, with its purpose, an example format and whether it is a secret.
+- The steps in order (Neon, migrations, Render, Vercel, keep-alive), with checks after each, and how to generate the secrets.
+
+### Open points for the owner (not changed)
+1. **Neon compute hours** (DEPLOY.md section 4, DR-054):
+   - The app touches the database every second (outbox backstop) and every minute (abandoned-placement sweep).
+   - A 24-hour keep-alive would therefore very likely use Neon's 100 free CU-hours by about mid-month. This is arithmetic on the documented limits, not a measurement.
+   - Options: ping only in opening hours; no keep-alive; longer timers by configuration; a paid plan.
+2. **Client IP behind Vercel:**
+   - Every API call now arrives through Vercel, so the per-IP rate limits likely see Vercel's addresses, shared by all visitors. Per-email limits still hold.
+   - Trusting `X-Forwarded-For` instead would let direct callers to Render pick their own address.
+   - Needs a decision, and a look at the real headers after the first deploy.
+3. **First-deploy checks:** Set-Cookie through Vercel's rewrite, and the Java driver verifying Neon's certificate with `verify-full`, are not stated in the providers' documentation. DEPLOY.md lists them as checks, with a fallback for the second.
+
+### Verification
+- `./mvnw clean verify`: exit 0. 506 tests in 82 suites, 0 failures, 0 errors, 0 skipped. That is 491 before, plus 15 new: 6 cookie, 7 production check, 2 keep-alive.
+- **Container-tagged tests** against RabbitMQ and Redis in WSL (lost events, event bus, Redis, the gateway's rate limit, real PostgreSQL): 14 tests, all pass.
+- **Microservices end-to-end test:** passes.
+  - The start script gave up at its 300-second limit while the five services were still starting. All six were ready about 30 s later. This is the cold start accepted in Phase 8.6.
+  - Through the gateway, sign-up set the cookie with its flags. Refresh without the header was refused (403) and passed with it (200).
+- **Frontend:** 55 unit tests (48 before, plus 7). All five Playwright flows pass, including the new staff-session flow.
+- **Localhost only:** everything started in this phase listened on 127.0.0.1 only, checked with `ss -ltnp`. That covers the six services, Jaeger, the combined app, Vite and the private test PostgreSQL.
+- **Not run here:** the Docker image build and its CI checks. This machine has no Docker, and nothing is pushed.
+
+## Phase 8.6: Processed-event clean-up and traces through events (approved 2026-12-24)
 
 Requested by the owner when approving Phase 8, deciding its three open points.
 

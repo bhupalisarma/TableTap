@@ -33,16 +33,14 @@ class IdentityConcurrencyTest extends ApiTestBase {
     @Test
     void parallelRefreshesOfOneTokenRotateItOnceThenTreatTheRestAsTheft() throws Exception {
         Staff owner = signUpOwner();
-        Map<String, String> body = Map.of("refreshToken", owner.refreshToken());
-
-        List<TestApi.Response> responses = Concurrently.run(THREADS, () -> api.post("/api/v1/auth/refresh", body, null));
+        List<TestApi.Response> responses = Concurrently.run(THREADS, () -> refresh(owner.refreshToken()));
 
         List<TestApi.Response> succeeded = responses.stream().filter(r -> r.status() == 200).toList();
         assertThat(succeeded).hasSize(1);
         assertThat(responses).filteredOn(r -> r.status() == 401).hasSize(THREADS - 1);
         // The losers presented an already-used token, so the family (including the winner's new token) is revoked.
-        String successor = succeeded.getFirst().text("refreshToken");
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", successor), null).status()).isEqualTo(401);
+        String successor = refreshCookie(succeeded.getFirst());
+        assertThat(refresh(successor).status()).isEqualTo(401);
     }
 
     @Test

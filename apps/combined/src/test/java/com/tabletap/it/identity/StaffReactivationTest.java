@@ -50,12 +50,12 @@ class StaffReactivationTest extends ApiTestBase {
         deactivate(waiter);
         reactivate(waiter, owner);
 
-        TestApi.Response refresh = api.post("/api/v1/auth/refresh", Map.of("refreshToken", waiter.refreshToken()), null);
+        TestApi.Response refresh = refresh(waiter.refreshToken());
 
         assertThat(refresh.status()).isEqualTo(401);
         assertThat(refresh.error()).isEqualTo("REFRESH_TOKEN_INVALID");
-        String fresh = login(waiter).text("refreshToken");
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", fresh), null).status())
+        String fresh = refreshCookie(login(waiter));
+        assertThat(refresh(fresh).status())
                 .as("a fresh sign-in's refresh token works").isEqualTo(200);
     }
 

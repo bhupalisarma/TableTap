@@ -16,13 +16,13 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 /**
- * Staff sign-in state. After a reload the access token is gone (it is only kept in memory): the refresh token
- * gets a new one, then GET /api/v1/staff/me restores the user (UI-SPEC 3).
+ * Staff sign-in state. After a reload the access token is gone (it is only kept in memory): the refresh-token
+ * cookie gets a new one, then GET /api/v1/staff/me restores the user (UI-SPEC 3).
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<StaffView | null>(null);
   const [status, setStatus] = useState<Status>(() =>
-    staffAuth.accessToken() || staffAuth.hasRefreshToken() ? "loading" : "signed-out");
+    staffAuth.accessToken() || staffAuth.maybeSignedIn() ? "loading" : "signed-out");
 
   useEffect(() => {
     let cancelled = false;

@@ -136,7 +136,7 @@ The app does not start unless a run-mode profile is active, and it says so in th
 | `JWT_PRIVATE_KEY` | in `prod` | RSA key of at least 2048 bits, PKCS#8 PEM (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`). Literal `\n` is accepted for single-line values. In `local`, a throwaway key is generated when unset |
 | `OTP_HMAC_SECRET` | in `prod` | At least 32 characters; keys the hashes of diner sign-in codes. Generated in `local` when unset |
 | `JWT_ISSUER` | no | `iss` claim, default `tabletap` |
-| `FRONTEND_ORIGIN` | in `prod` | Origin allowed by CORS. Defaults to `http://localhost:5173` in `local` |
+| `FRONTEND_ORIGIN` | in `prod` | Origin allowed by CORS and for the WebSocket handshake; exact `https://` origin in `prod`. Defaults to `http://localhost:5173` in `local` |
 | `FRONTEND_BASE_URL` | in `prod` | Web app URL, used in invitation links and table QR codes (`<url>/t/<token>`). Must be http(s). Defaults to `http://localhost:5173` in `local` |
 | `EMAIL_FROM` | in `prod` | Sender address |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | in `prod` | SMTP server of the email provider |
@@ -149,6 +149,10 @@ The app does not start unless a run-mode profile is active, and it says so in th
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | no | Where traces go, default `http://localhost:4318/v1/traces` (Jaeger) |
 | `TRACING_SAMPLING_PROBABILITY` | no | Share of traces kept, default `1.0` |
 | `TABLETAP_PROCESSEDEVENTS_RETENTION` | no | How long consumers remember handled event IDs to ignore duplicates, default `7d`, at least `1d` (DR-049) |
+
+## Deploying (combined mode)
+
+The combined app runs on Render (Docker, built by Render from the root `Dockerfile`), with PostgreSQL on Neon and the frontend on Vercel. [docs/DEPLOY.md](docs/DEPLOY.md) has every environment variable, the order of the steps, what to check after each, and the free-tier limits to decide on first. With `SPRING_PROFILES_ACTIVE=combined,prod` the app refuses to start if a required variable is missing or unsafe. `GET /keepalive` answers `ok` for a cron ping (DR-054). Nothing has been deployed yet.
 
 ## Run locally (microservices mode)
 
@@ -251,6 +255,8 @@ npm run build                     # type-check and production build into fronten
 
 `TABLETAP_BACKEND` points the dev server at another backend (default `http://localhost:8080`).
 
+**Deployed (Vercel).** The app always calls the API on its own origin. Vercel forwards `/api/*` to Render (`frontend/vercel.json`), which keeps the refresh-token cookie first-party. The WebSocket goes to Render directly, at `VITE_WS_URL`. `npm run build:vercel` checks those two agree before building (DR-052). See [docs/DEPLOY.md](docs/DEPLOY.md).
+
 **End-to-end flows (Playwright).** They run against the combined app with the Café Aroma demo data and the dev server, and read diner codes and invite links from the app's log, as a person would from their email. There is no test-only route in the app.
 
 ```bash
@@ -282,9 +288,9 @@ A few errors add a machine-readable `details` field; it is omitted otherwise: `4
 | Endpoint | Who | Purpose |
 |---|---|---|
 | `POST /api/v1/auth/signup` | public | Owner sign-up; creates the restaurant's tenant ID |
-| `POST /api/v1/auth/login` | public | Email and password; returns an access token (15 min) and a refresh token |
-| `POST /api/v1/auth/refresh` | public | Rotates the refresh token; reusing an old one revokes the whole login |
-| `POST /api/v1/auth/logout` | public | Revokes the refresh token |
+| `POST /api/v1/auth/login` | public | Email and password; returns an access token (15 min) and sets the refresh token as an HttpOnly cookie, `tabletap_refresh`, Path `/api/v1/auth` (DR-051). Sign-up and invitation accept do the same |
+| `POST /api/v1/auth/refresh` | public, cookie + `X-Requested-With` | Rotates the refresh-token cookie and returns a new access token; reusing an old one revokes the whole login |
+| `POST /api/v1/auth/logout` | public, cookie + `X-Requested-With` | Revokes the refresh token and clears the cookie |
 | `POST /api/v1/auth/invitations/preview`, `/accept` | public (token) | Staff invitation link. The preview gives the email, role, expiry and the inviting restaurant's `restaurantName`; `410 INVITATION_EXPIRED` and `409 EMAIL_TAKEN` carry it in `details` too |
 | `GET /api/v1/staff/me` | staff | Own profile |
 | `GET /api/v1/staff` | owner | Staff list (paginated), active and deactivated members, each with an `active` flag |

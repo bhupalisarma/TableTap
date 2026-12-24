@@ -87,11 +87,10 @@ class ObservabilityTest extends ApiTestBase {
     void logLinesAreJsonAndCarryTheRequestsTraceId(CapturedOutput output) {
         Staff owner = signUpOwner();
         String reused = owner.refreshToken();
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", reused), null).status()).isEqualTo(200);
+        assertThat(refresh(reused).status()).isEqualTo(200);
 
         // Reusing a rotated refresh token is logged as a warning, inside the request
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", reused), null,
-                Map.of("traceparent", TRACEPARENT)).status()).isEqualTo(401);
+        assertThat(refresh(reused, Map.of("traceparent", TRACEPARENT)).status()).isEqualTo(401);
 
         String line = output.getOut().lines()
                 .filter(l -> l.contains("Refresh token reuse detected"))

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:vercel": "node tools/check-deploy-config.mjs && npm run build",
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "playwright test"

@@ -9,3 +9,11 @@ logs/
 !.env.example
 !.env.microservices.example
 **/node_modules/
+
+# Not needed to build the backend image (the frontend is deployed to Vercel)
+frontend/
+docs/
+load/
+*.pem
+*.key
+*.zip

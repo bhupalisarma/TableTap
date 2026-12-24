@@ -135,7 +135,7 @@ class InvitationFlowTest extends ApiTestBase {
 
         assertThat(api.post("/api/v1/auth/login", Map.of("email", waiter.email(), "password", PASSWORD), null).status())
                 .isEqualTo(401);
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", waiter.refreshToken()), null).status())
+        assertThat(refresh(waiter.refreshToken()).status())
                 .isEqualTo(401);
         assertThat(api.get("/api/v1/staff/me", waiter.accessToken()).status()).isEqualTo(404);
     }

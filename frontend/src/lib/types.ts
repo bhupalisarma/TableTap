@@ -26,7 +26,6 @@ export interface SessionResponse {
   accessToken: string;
   tokenType: string;
   expiresIn: number;
-  refreshToken: string;
   user: StaffView;
 }
 export interface InvitationPreview {

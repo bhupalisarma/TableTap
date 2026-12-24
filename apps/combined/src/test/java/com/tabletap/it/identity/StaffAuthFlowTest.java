@@ -93,13 +93,13 @@ class StaffAuthFlowTest extends ApiTestBase {
     void refreshRotatesAndTheOldTokenStopsWorking() {
         Staff owner = signUpOwner();
 
-        TestApi.Response first = api.post("/api/v1/auth/refresh", Map.of("refreshToken", owner.refreshToken()), null);
+        TestApi.Response first = refresh(owner.refreshToken());
         assertThat(first.status()).isEqualTo(200);
-        String rotated = first.text("refreshToken");
+        String rotated = refreshCookie(first);
         assertThat(rotated).isNotEqualTo(owner.refreshToken());
         assertThat(api.get("/api/v1/staff/me", first.text("accessToken")).status()).isEqualTo(200);
 
-        TestApi.Response replay = api.post("/api/v1/auth/refresh", Map.of("refreshToken", owner.refreshToken()), null);
+        TestApi.Response replay = refresh(owner.refreshToken());
         assertThat(replay.status()).isEqualTo(401);
         assertThat(replay.error()).isEqualTo("REFRESH_TOKEN_INVALID");
     }
@@ -107,24 +107,23 @@ class StaffAuthFlowTest extends ApiTestBase {
     @Test
     void reusingARotatedTokenRevokesTheWholeFamily() {
         Staff owner = signUpOwner();
-        String rotated = api.post("/api/v1/auth/refresh", Map.of("refreshToken", owner.refreshToken()), null)
-                .text("refreshToken");
+        String rotated = refreshCookie(refresh(owner.refreshToken()));
 
         // An attacker replays the stolen original...
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", owner.refreshToken()), null).status())
+        assertThat(refresh(owner.refreshToken()).status())
                 .isEqualTo(401);
 
         // ...so the legitimate, newer token is revoked too.
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", rotated), null).status()).isEqualTo(401);
+        assertThat(refresh(rotated).status()).isEqualTo(401);
     }
 
     @Test
     void logoutRevokesTheRefreshToken() {
         Staff owner = signUpOwner();
 
-        assertThat(api.post("/api/v1/auth/logout", Map.of("refreshToken", owner.refreshToken()), null).status())
+        assertThat(logout(owner.refreshToken()).status())
                 .isEqualTo(204);
-        assertThat(api.post("/api/v1/auth/refresh", Map.of("refreshToken", owner.refreshToken()), null).status())
+        assertThat(refresh(owner.refreshToken()).status())
                 .isEqualTo(401);
     }
 

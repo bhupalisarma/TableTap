@@ -28,6 +28,11 @@ public final class IdentityErrors {
         return new ApiException(HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_INVALID", "Refresh token is invalid or expired");
     }
 
+    public static ApiException csrfHeaderRequired() {
+        return new ApiException(HttpStatus.FORBIDDEN, "CSRF_HEADER_REQUIRED",
+                "This request must carry the X-Requested-With header");
+    }
+
     public static ApiException staffNotFound() {
         return new ApiException(HttpStatus.NOT_FOUND, "STAFF_NOT_FOUND", "Staff member not found");
     }

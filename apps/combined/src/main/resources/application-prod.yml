@@ -1,6 +1,28 @@
-# Hosted environment (Render).
+# Hosted environment (Render, with PostgreSQL on Neon). Every value comes from environment variables
+# (docs/DEPLOY.md). Flyway migrations run at every startup, before JPA starts and before the app takes traffic
+# (ModuleMigrator). ProductionSettingsCheck stops the app at startup if any required one is missing or unsafe.
+spring:
+  datasource:
+    hikari:
+      # Small on purpose (DR-053): one instance on a 512 MB machine with 0.1 CPU. Neon's smallest compute
+      # allows about 105 direct connections, so this leaves room for migrations and a console session.
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      minimum-idle: 1
+      idle-timeout: 300000        # ms: connections above the minimum close after 5 idle minutes
+      max-lifetime: 1500000       # ms (25 min)
+      connection-timeout: 10000   # ms: allows for Neon waking a suspended compute
+
 server:
-  forward-headers-strategy: native   # client IP from the proxy's X-Forwarded-For (rate limits)
+  forward-headers-strategy: native   # Render terminates TLS; client address and scheme from its proxy headers
+  tomcat:
+    threads:
+      max: 50                     # bounded for a 512 MB instance (DR-053)
+
+management:
+  tracing:
+    export:
+      otlp:
+        enabled: false            # no trace collector in the hosted setup (DR-046)
 
 logging:
   structured:
