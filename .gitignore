@@ -36,3 +36,6 @@ dist/
 coverage/
 playwright-report/
 test-results/
+
+# Archives (design exports and the like) are never committed
+*.zip
