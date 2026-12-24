@@ -152,7 +152,7 @@ The app does not start unless a run-mode profile is active, and it says so in th
 
 ## Deploying (combined mode)
 
-The combined app runs on Render (Docker, built by Render from the root `Dockerfile`), with PostgreSQL on Neon and the frontend on Vercel. [docs/DEPLOY.md](docs/DEPLOY.md) has every environment variable, the order of the steps, what to check after each, and the free-tier limits to decide on first. With `SPRING_PROFILES_ACTIVE=combined,prod` the app refuses to start if a required variable is missing or unsafe. `GET /keepalive` answers `ok` for a cron ping (DR-054). Nothing has been deployed yet.
+The combined app runs on Render (Docker, built by Render from the root `Dockerfile`), with PostgreSQL on Neon and the frontend on Vercel. [docs/DEPLOY.md](docs/DEPLOY.md) has every environment variable, the order of the steps, what to check after each, and the free-tier limits to decide on first. With `SPRING_PROFILES_ACTIVE=combined,prod` the app refuses to start if a required variable is missing or unsafe. `GET /keepalive` answers `ok` for a cron ping (DR-054). While idle, the app leaves the database alone so Neon can scale to zero (DR-055). Visitors' addresses can be taken from Vercel's forwarded header once a shared secret is set, which is off until then (DR-056). Nothing has been deployed yet.
 
 ## Run locally (microservices mode)
 

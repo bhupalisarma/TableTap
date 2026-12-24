@@ -66,9 +66,11 @@ class IdempotencyKeys {
     private final TransactionTemplate ownTransaction;
     private final OrderingProperties properties;
     private final Clock clock;
+    private final PlacementActivity activity;
 
     IdempotencyKeys(JdbcTemplate jdbc, PlatformTransactionManager transactionManager, OrderingProperties properties,
-            Clock clock) {
+            Clock clock, PlacementActivity activity) {
+        this.activity = activity;
         this.jdbc = jdbc;
         this.ownTransaction = new TransactionTemplate(transactionManager);
         this.ownTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -85,6 +87,7 @@ class IdempotencyKeys {
      * key waits on the primary key until this commits, then sees the claim and is told to retry.
      */
     Claim claim(RestaurantId restaurantId, UUID sessionDinerId, String key, String requestHash) {
+        activity.touch();   // the sweeper watches for a while after this (DR-055)
         return ownTransaction.execute(status -> {
             Timestamp now = Timestamp.from(clock.instant());
             UUID orderId = UUID.randomUUID();
@@ -128,6 +131,7 @@ class IdempotencyKeys {
     /** Marks the claim done, inside the order's transaction. False if it is no longer pending. */
     @Transactional(propagation = Propagation.MANDATORY)
     boolean complete(UUID sessionDinerId, String key, UUID orderId) {
+        activity.touch();   // the sweeper watches for a while after this (DR-055)
         return jdbc.update("""
                 update ordering.idempotency_keys set status = 'COMPLETED', updated_at = ?
                 where session_diner_id = ? and idempotency_key = ? and order_id = ? and status = 'PENDING'""",
@@ -136,6 +140,7 @@ class IdempotencyKeys {
 
     /** Records why the order was not placed, and which items it names, so retries get the same answer. */
     void reject(UUID sessionDinerId, String key, String errorCode, List<UUID> itemIds) {
+        activity.touch();   // the sweeper watches for a while after this (DR-055)
         String ids = itemIds.isEmpty() ? null
                 : itemIds.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
         ownTransaction.executeWithoutResult(status -> jdbc.update("""
@@ -159,6 +164,7 @@ class IdempotencyKeys {
      * service was unavailable.
      */
     void releaseForRetry(UUID sessionDinerId, String key) {
+        activity.touch();   // the sweeper watches for a while after this (DR-055)
         Instant takeoverNow = clock.instant().minus(properties.pendingTakeoverAfter());
         ownTransaction.executeWithoutResult(status -> jdbc.update("""
                 update ordering.idempotency_keys set updated_at = ?

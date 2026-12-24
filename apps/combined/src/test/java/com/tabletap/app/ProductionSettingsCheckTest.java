@@ -118,4 +118,16 @@ class ProductionSettingsCheckTest {
         env.setActiveProfiles("combined", "local");
         new ProductionSettingsCheck().postProcessEnvironment(env, new SpringApplication());
     }
+
+    @Test
+    void theTrustedProxySecretIsOptionalButMustBeStrongWhenSet() {
+        var env = new java.util.HashMap<>(completeEnvironment());
+        check(env);
+        env.put("TRUSTED_PROXY_SECRET", "too-short");
+        assertThatThrownBy(() -> check(env)).hasMessageContaining("TRUSTED_PROXY_SECRET");
+        env.put("TRUSTED_PROXY_SECRET", "$TRUSTED_PROXY_SECRET-was-never-expanded-by-vercel");
+        assertThatThrownBy(() -> check(env)).hasMessageContaining("must not start with '$'");
+        env.put("TRUSTED_PROXY_SECRET", "p".repeat(48));
+        check(env);
+    }
 }

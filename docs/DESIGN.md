@@ -180,6 +180,9 @@ Every module with consumers keeps `processed_events` (duplicates ignored). Ident
 | An old QR code after rotation | Refused; live connections at that table cut off | `TablesTest`, `DinerSignInTest`, `RealtimeTest` |
 | A dish save failing part-way | Nothing saved | `DishSaveTest` |
 | A production setting missing or unsafe (no SSL, console email, throwaway keys) | The app refuses to start and names every problem | `ProductionSettingsCheckTest`; the CI image job |
+| An idle app (only health checks and keep-alive pings arriving) | No database connection at all, so Neon can scale to zero | `IdleDatabaseTest`, `OutboxRelayTest`, `ProcessedEventsTest` |
+| An event whose immediate relay failed, with idle polling off | Retried with backoff from 1 s up to the 10-minute fallback; delivered | `IdleDatabaseTest`, `OutboxRelayTest` |
+| A forged forwarded address sent straight to the backend | Ignored without the proxy secret; the address the server sees is used | `TrustedProxyFilterTest` |
 | A page on another site posting to refresh or logout | Refused without the custom header; the cookie is SameSite=Strict | `RefreshCookieTest` |
 | A script on the page looking for the refresh token | Not readable: HttpOnly cookie, nothing in storage | `staff-session.spec.ts` (Playwright) |
 | Overload (more requests than the machine can serve) | Latency grows and k6 drops iterations; no wrong results. In an earlier, discarded run, one request got a `500` when the 10-connection database pool ran out. Stock stays exact. | k6 runs 2 and 3 (section 9) |
@@ -733,7 +736,7 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 
 ### DR-042: The frontend's place and tooling (Phase 7)
 - **Choice:** the brief does not say where the frontend goes. It is in `frontend/` at the repo root: React, TypeScript and Vite, with TanStack Query for server state, `@stomp/stompjs` for live updates, Vitest and Playwright. Node 24 is pinned in `.nvmrc` and in `package.json` `engines`. There are no other libraries: no UI kit, CSS framework or router extras. Styles are copied from `docs/ui/screens/` (the screens use inline styles), with the design tokens as CSS variables in `src/styles.css`.
-- **Development:** `npm run dev` serves the app on port 5173 and proxies `/api` and `/ws` to the combined app (`TABLETAP_BACKEND`, default `http://localhost:8080`), so the browser sees one origin. A deployed build calls the API at `VITE_API_URL` instead, which must be the origin the backend allows in `FRONTEND_ORIGIN`. The dev server polls for file changes, because change events from a Windows drive (`/mnt/c`) do not reach WSL.
+- **Development:** `npm run dev` serves the app on port 5173 and proxies `/api` and `/ws` to the combined app (`TABLETAP_BACKEND`, default `http://localhost:8080`), so the browser sees one origin. A deployed build calls the API on its own origin as well, through Vercel (DR-052, which replaced `VITE_API_URL` in Phase 9a). The dev server polls for file changes, because change events from a Windows drive (`/mnt/c`) do not reach WSL.
 - **Fonts:** Cormorant Garamond and Inter load from Google Fonts, as the screens do. The backend's security headers apply to API responses only, and the frontend sets no Content-Security-Policy that would block them.
 - **QR codes** come from the backend: each image is fetched with the access token and shown from memory, and none is generated in the browser.
 - **Look check:** `tools/look-check.mjs` screenshots each built screen next to its design file at the artboard size in the design's HTML comment. During the check, the app's API answers are stubbed with the designs' own sample data, so the two images show the same content. The screenshots go to `frontend/screenshots/`, which is not committed. The real API is exercised by the Playwright flows.
@@ -895,8 +898,8 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 ### DR-052: The frontend on Vercel: `/api` through a rewrite, the WebSocket direct to Render (Phase 9a)
 - **Choice:**
   - *Config file:* `frontend/vercel.json` sets the Vite build (`npm ci`, `npm run build:vercel`, `dist`).
-  - *Rewrites, first match wins:*
-    1. `/api/:path*` goes to `https://<render host>/api/:path*`.
+  - *Routing:*
+    1. `/api/(.*)` goes to `https://<render host>/api/$1`. Since Phase 9a.1 this is a `routes` entry rather than a rewrite, so it can also set the trusted-proxy header (DR-056).
     2. Then the single-page-app fallback: `/(.*)` to `/index.html`, so deep links like `/invite?token=…` and `/t/<token>` work. Vercel serves real files before rewrites, so the built assets are unaffected.
   - *Security headers:* static responses get `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. Built assets are cached as immutable.
   - *Frontend code:* the app calls the API on its own origin. It opens the WebSocket at `VITE_WS_URL`, Render directly, authorised with the access token as before. `VITE_API_URL` is gone.
@@ -975,4 +978,78 @@ Each record states the choice, the alternative, why, and what it costs. Records 
   - The app's timers (outbox backstop every second, abandoned-placement sweep every minute) keep the database busy while the app is awake.
   - A 24-hour keep-alive would therefore very likely exhaust Neon's free compute around mid-month.
   - DEPLOY.md section 4 lists the options. The schedule is the owner's decision.
+  - *Resolved in Phase 9a.1 by DR-055:* the timers no longer touch the database while the app is idle, so a 24-hour ping keeps Render awake without keeping Neon awake.
 - **Tested:** `KeepAliveTest` covers the answer, the missing token, the content type and `no-store`. It also checks that API responses, login included, are `no-store`, so Vercel's rewrite cannot cache them.
+
+### DR-055: Background jobs leave the database alone while the app is idle (Phase 9a.1, owner decision)
+- **Problem:** Render's free service sleeps after 15 minutes without traffic, so the app is kept awake by a keep-alive ping. Its timers then queried the database around the clock: the outbox fallback every second, the abandoned-placement sweep every minute, and the processed-events clean-up every hour. Neon never had 5 quiet minutes, so it never scaled to zero, and its free 100 CU-hours would run out around mid-month (DR-054).
+- **Choice (combined mode):** one process holds every module, so it knows when it has written anything. Each job now touches the database only when there can be work:
+  - *Outbox fallback.*
+    - **Interval:** `tabletap.outbox.poll-interval`, set to 10 minutes in combined mode (`TABLETAP_OUTBOX_POLL_INTERVAL`).
+    - **When it queries:** with `poll-when-idle` off, the check runs only if this process committed an event since the relay's last run, the last run left events unpublished (a failure, or the bus unavailable), or the app has just started (events committed before a crash).
+    - **Unchanged:** events still go out right after their commit.
+    - **Retries:** events a run left behind are retried after 1 s, 2 s, 4 s and so on, up to the 10-minute interval, so a failure is never retried later than the fallback window.
+  - *Published-outbox clean-up:* now at most every 10 minutes, and only during a relay run that happens anyway. Rows past the 1-hour retention may stay longer while idle, which is harmless.
+  - *Abandoned-placement sweep:*
+    - **When it queries:** with `tabletap.ordering.sweep-when-idle` off, only within `abandon-after` (5 minutes) plus two sweep intervals of this process's last placement activity (a claim, completion, rejection or release) or of its start.
+    - **Why that window is enough:** an unfinished placement can only come of age `abandon-after` after such a moment, so every one is still found.
+    - **Finished idempotency keys:** they are forgotten during those sweeps. While idle they are kept longer, which a client cannot notice.
+  - *Processed-events clean-up:* runs only if this process recorded a handled event since its last run, or has just started. With no new records nothing new can expire. Records that come of age while the app is idle are deleted at the next run after new activity, which only makes duplicate detection more conservative. A failed run tries again at the next check.
+  - *Connection pool (production):* `minimum-idle 0`, and an unused connection closes after one minute. An idle app holds no connection, whatever Neon counts as activity.
+  - *Health and keep-alive:* readiness and `/keepalive` never touch the database (tested).
+- **Microservices mode:**
+  - *Outbox and sweep keep polling as before* (`poll-when-idle` and `sweep-when-idle` default to true). Several instances of a service can share a database, and one instance cannot see what another wrote: an event left by a crashed instance, or a placement it abandoned, would wait for that instance to restart. Polling stays safe, and microservices mode runs only locally.
+  - *The processed-events rule applies in both modes.* Skipping a clean-up only keeps records longer, which is always safe.
+- **Correctness:**
+  - *Events:* none is lost. Every append either wakes the relay at commit, or, after a crash, is relayed by the startup run. Every failure keeps `workLeft` set until a run gets through. Delay after a failure is at most the 10-minute fallback; in practice the first retries come after seconds.
+  - *Abandoned placements:* still cleaned within `abandon-after` plus a sweep interval, as before.
+- **Tested:**
+  - `OutboxRelayTest` (4 new):
+    - an idle check takes no connection;
+    - an append makes the check run;
+    - an event whose immediate relay and first retry failed is delivered, with 2 attempts recorded, after which the relay is idle again;
+    - events committed before a start are relayed at start.
+  - `ProcessedEventsTest` (1 new): the clean-up skips the database until a new record is written.
+  - `IdleDatabaseTest`, the combined app with timers shortened to 200 ms and every connection counted:
+    - for 3 seconds of idle, with the health check and keep-alive called every 250 ms, no connection is taken;
+    - after activity, an order whose immediate relay is made to fail is delivered by the fallback (attempts = 1);
+    - a dead placement is abandoned by the sweeper;
+    - an expired processed-event record is deleted;
+    - then the app is idle again with no connection.
+- **Estimate, not measured** (DEPLOY.md section 4): Neon is awake while the app is used, plus about 7 minutes of sweeps and its own 5 minutes before suspending, plus one short wake at the next hourly clean-up. A day with 12 busy hours would use about 12.3 compute-hours of 0.25 CU, about 380 a month against the 400 the free plan allows. Lighter use leaves a wide margin. The real figure is to be checked on Neon's usage page after the first week.
+- **Alternatives:**
+  - (a) Only lengthening the timers by configuration. The sweep must still run within minutes of an order, and a long outbox fallback would delay a failed event's retry by as long.
+  - (b) PostgreSQL `LISTEN`/`NOTIFY` instead of polling. Neon's pooled connections do not support it, and it would hold a connection open, which keeps Neon awake.
+  - (c) Pausing the keep-alive at night. It needs an external schedule, and the first visitor of the day waits a minute for Render.
+
+### DR-056: Visitors' addresses from a forwarded header, only with the proxy's secret, prepared but off (Phase 9a.1, owner decision)
+- **Problem:** every API call reaches Render through Vercel (DR-052), so the backend likely sees Vercel's addresses. Per-IP rate limits (sign-up, login, diner codes, table look-ups) would then be shared by all visitors. A forwarded header on its own proves nothing, because anyone can call Render directly and send one.
+- **Choice:**
+  - *Backend:* `TrustedProxyFilter` (in `common`, first in the filter chain). It is off unless `TRUSTED_PROXY_SECRET` is set. When set, a request whose `X-TableTap-Proxy-Secret` matches, compared in constant time, gets its address from `TRUSTED_PROXY_CLIENT_IP_HEADER` (default `X-Real-IP`), if that header holds exactly one IPv4 or IPv6 address. Every other request keeps the address the server sees.
+  - *The secret stays private:* the header is hidden from the rest of the app (`getHeader`, `getHeaders`, `getHeaderNames`), so it cannot reach a log or a response.
+  - *Secret rules:* at least 32 characters, and it must not start with `$`. That second rule means an unexpanded Vercel placeholder can never match. Both the filter and the production startup check enforce them.
+  - *Debug logging:* logging for `com.tabletap.common.web` at DEBUG logs, per request, the address seen, the forwarded headers, whether the secret was absent, valid or invalid, and the address used. It never logs the secret. This is for the first-deploy header check, and is switched off again after it, because addresses are personal data.
+- **Vercel:** its documentation (rewrites page and `vercel.json` reference, read 2026-12-24) describes setting a request header on requests sent to an external origin. It uses a `routes` entry with a `request.headers` `set` transform whose value is `$VAR`, the variable listed in the transform's `env` allow-list, and it notes that `set` replaces any value the visitor sent.
+  - `frontend/vercel.json` therefore routes `/api/(.*)` with that transform. The single-page-app fallback stays a rewrite; the documentation allows `routes` alongside `rewrites` and `headers`.
+  - *Unset variable:* the documentation says Vercel then sends the literal `$TRUSTED_PROXY_SECRET`, which the backend refuses. Until both sides have the secret, nothing changes.
+  - *Routing Middleware alternative:* it would need `@vercel/functions` to forward with changed headers, a package outside the stack, so it was not used.
+  - *Build check:* the Vercel build check now requires the `/api` route with this transform, and refuses a second `/api` rewrite that would bypass it.
+- **Not yet known, so checked before switching on** (DEPLOY.md step 6):
+  - Vercel's documentation does not say whether it replaces a client-supplied `X-Real-IP`. The check sends a forged one through Vercel and reads the debug line.
+  - It also does not say whether query strings survive a `routes` destination. That is checked in step 4.
+- **Microservices mode:** the gateway is not behind Vercel and keeps its own client-address handling. The filter is present in the services but off.
+- **Tested:**
+  - `TrustedProxyFilterTest` (6):
+    - with the variable unset, nothing changes, even with both headers;
+    - a forged forwarded header without the secret, or with a wrong or truncated one, is ignored;
+    - with the right secret, the forwarded IPv4 or IPv6 address is used;
+    - a missing, listed, malformed or out-of-range address keeps the server's;
+    - the secret header is invisible to the app;
+    - a short or `$`-prefixed secret is refused.
+  - `TrustedProxyWiringTest`: the filter is in the app and off.
+  - `ProductionSettingsCheckTest`: the secret is optional, but must be strong when set.
+  - Vitest: the committed `vercel.json` has the route and transform, and a missing transform or a bypassing rewrite is refused.
+- **Alternatives:**
+  - (a) Trust `X-Forwarded-For` from anyone. Spoofable by direct callers.
+  - (b) An allow-list of Vercel's IP addresses. They are not published as a stable list.
+  - (c) Leave per-IP limits on Vercel's addresses. This stays the behaviour until step 6 is done.

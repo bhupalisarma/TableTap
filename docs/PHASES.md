@@ -1,6 +1,38 @@
 # Phase log
 
-## Phase 9a: Ready for production deployment (waiting for review)
+## Phase 9a.1: Neon can sleep; trusted client addresses prepared (waiting for review)
+
+Two follow-ups from the Phase 9a review. Code and documents only; nothing was deployed or pushed.
+
+### 1. The database is left alone while the app is idle (DR-055)
+- **Outbox:**
+  - The fallback check is now every 10 minutes in combined mode (`TABLETAP_OUTBOX_POLL_INTERVAL`).
+  - It queries only if an event was committed since the relay's last run, the last run left events unpublished, or the app has just started. Left-over events are retried after 1 s, 2 s, 4 s and so on, up to the fallback interval.
+  - Deleting published rows happens only during runs that happen anyway.
+- **Abandoned-placement sweep:** queries only within 7 minutes (abandon-after plus two sweeps) of the last placement activity or of the start.
+- **Processed-events clean-up:** runs only after new records, in both modes.
+- **Production pool:** keeps no idle connection; an unused one closes after one minute.
+- **Microservices mode:** the outbox and the sweep keep polling as before. Several instances may share a database, and an instance cannot see another's writes; this is recorded in DR-055.
+- **Tests:**
+  - 4 new in `OutboxRelayTest`, 1 new in `ProcessedEventsTest`.
+  - `IdleDatabaseTest`: no database connection while idle, health check and keep-alive included. After activity, the failed event is delivered by the fallback, the dead placement is abandoned and the expired record is deleted; then it is idle again.
+- **DEPLOY.md** section 4 explains how this keeps Neon within its free hours with a 24-hour keep-alive. That section is an estimate, labelled as one, with a usage check in step 5.
+
+### 2. Trusted client addresses behind Vercel, prepared but off (DR-056)
+- **Backend:** `TrustedProxyFilter` takes the visitor's address from `X-Real-IP` (configurable), only when `X-TableTap-Proxy-Secret` matches `TRUSTED_PROXY_SECRET`. Off while the variable is unset. The secret header is hidden from the rest of the app.
+- **Vercel:** its documentation describes exactly this, a `routes` entry with a `request.headers` transform taking `$TRUSTED_PROXY_SECRET` from an allow-listed variable, with no new library. `vercel.json` now routes `/api` that way. Until the variable is set, Vercel sends the literal placeholder, which the backend refuses. Routing Middleware would have needed `@vercel/functions`, so it was not used.
+- **Tests:** `TrustedProxyFilterTest` (6), `TrustedProxyWiringTest` (1), one new production-check test, and updated Vitest checks of `vercel.json`.
+- **DEPLOY.md step 6:** check the real headers with a forged one through Vercel, then set the secret on both sides, check, and switch the debug log off again.
+
+### Verification
+- `./mvnw clean verify`: exit 0. 520 tests in 85 suites, 0 failures, 0 errors, 0 skipped. That is 506 before, plus 14 new: 4 outbox, 1 processed-events, 1 idle-database, 6 trusted-proxy filter, 1 wiring, 1 production check.
+- **Container-tagged tests** against RabbitMQ and Redis in WSL: 14 tests, all pass.
+- **Microservices end-to-end test:** passes, with the outbox and sweep polling as before. The stack was started with `START_TIMEOUT_SECONDS=600`, and was ready within it.
+- **Frontend:** 55 unit tests (the deploy-check tests rewritten for the `/api` route). All five Playwright flows pass, with no errors in the app log.
+- **Localhost only:** everything started listened on 127.0.0.1 only, checked with `ss -ltnp`.
+- **Not run here:** the Docker image build and its CI job. This machine has no Docker, and nothing is pushed.
+
+## Phase 9a: Ready for production deployment (approved 2026-12-24)
 
 Code and documents only. Nothing was deployed or pushed. Hosting as in the brief: the combined app on Render, PostgreSQL on Neon, the frontend on Vercel.
 

@@ -13,3 +13,11 @@ tabletap:
       menu:
         ttl: 10m
         maximum-size: 10000
+  # One process holds every module, so it knows when it has written anything: scheduled jobs leave the
+  # database alone while the app is idle, and Neon can scale to zero (DR-055). Microservices mode keeps
+  # polling, because there another instance may have written.
+  outbox:
+    poll-interval: ${TABLETAP_OUTBOX_POLL_INTERVAL:10m}   # fallback only: events go out right after commit
+    poll-when-idle: false
+  ordering:
+    sweep-when-idle: false

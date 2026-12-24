@@ -190,4 +190,94 @@ class OutboxRelayTest {
             slowPoll.stop();
         }
     }
+
+    /** A relay without idle polling (combined mode, DR-055), reading through a connection-counting data source. */
+    private record IdleRelay(OutboxRelay relay, ModuleOutbox outbox, AtomicInteger connections) {
+    }
+
+    private IdleRelay idleRelay(Duration pollInterval) {
+        AtomicInteger connections = new AtomicInteger();
+        DataSource counting = new org.springframework.jdbc.datasource.DelegatingDataSource(dataSource) {
+            @Override
+            public java.sql.Connection getConnection() throws java.sql.SQLException {
+                connections.incrementAndGet();
+                return super.getConnection();
+            }
+        };
+        JdbcTemplate countingJdbc = new JdbcTemplate(counting);
+        TransactionTemplate countingTx = new TransactionTemplate(new DataSourceTransactionManager(counting));
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        OutboxRelay idle = new OutboxRelay(beans.getBeanProvider(ModuleOutbox.class), publisher, countingTx,
+                JsonMapper.builder().build(), new OutboxProperties(pollInterval, 10, 5, Duration.ofHours(1), false),
+                Clock.systemUTC());
+        ModuleOutbox idleOutbox = idle.outboxFor(SCHEMA, countingJdbc);
+        beans.addBean("outbox", idleOutbox);
+        return new IdleRelay(idle, idleOutbox, connections);
+    }
+
+    @Test
+    void withoutIdlePollingAnIdleFallbackCheckDoesNotTouchTheDatabase() {
+        IdleRelay idle = idleRelay(Duration.ofHours(1));
+        assertThat(idle.relay().pollIfNeeded()).as("the first check after a start always runs").isTrue();
+        assertThat(idle.relay().hasWorkLeft()).isFalse();
+        int before = idle.connections().get();
+
+        for (int i = 0; i < 20; i++) {
+            assertThat(idle.relay().pollIfNeeded()).isFalse();
+        }
+
+        assertThat(idle.connections()).hasValue(before);
+    }
+
+    @Test
+    void anEventAppendedSinceTheLastRunMakesTheFallbackCheckRun() {
+        IdleRelay idle = idleRelay(Duration.ofHours(1));
+        idle.relay().pollIfNeeded();
+        var event = event("appended");
+        tx.executeWithoutResult(s -> idle.outbox().append(event));   // not started: no immediate relay here
+
+        assertThat(idle.relay().pollIfNeeded()).isTrue();
+
+        assertThat(published).extracting(EventEnvelope::eventId).contains(event.eventId());
+        assertThat(idle.relay().pollIfNeeded()).as("nothing new since").isFalse();
+    }
+
+    @Test
+    void anEventWhoseImmediateRelayFailedIsRetriedUntilDelivered() {
+        IdleRelay idle = idleRelay(Duration.ofSeconds(5));
+        idle.relay().start();
+        try {
+            await().atMost(Duration.ofSeconds(5)).until(() -> !idle.relay().hasWorkLeft());
+            failuresLeft.set(2);   // the immediate relay and the first retry fail
+            var event = event("flaky");
+            tx.executeWithoutResult(s -> idle.outbox().append(event));
+
+            await().atMost(Duration.ofSeconds(10)).until(() -> published.stream()
+                    .anyMatch(e -> e.eventId().equals(event.eventId())));
+            assertThat(jdbc.queryForObject("select attempts from outbox_test.outbox_events where event_id = ?",
+                    Integer.class, event.eventId())).isEqualTo(2);
+            await().atMost(Duration.ofSeconds(5)).until(() -> !idle.relay().hasWorkLeft());
+
+            int settled = idle.connections().get();
+            assertThat(idle.relay().pollIfNeeded()).isFalse();
+            assertThat(idle.connections()).as("idle again").hasValue(settled);
+        } finally {
+            idle.relay().stop();
+        }
+    }
+
+    @Test
+    void eventsLeftByAPreviousProcessAreRelayedAtStart() {
+        var leftOver = event("left over");
+        appendCommitted(leftOver);   // committed by "another" relay that never ran
+        IdleRelay idle = idleRelay(Duration.ofHours(1));
+
+        idle.relay().start();
+        try {
+            await().atMost(Duration.ofSeconds(5)).until(() -> published.stream()
+                    .anyMatch(e -> e.eventId().equals(leftOver.eventId())));
+        } finally {
+            idle.relay().stop();
+        }
+    }
 }

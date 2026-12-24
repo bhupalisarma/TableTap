@@ -95,6 +95,11 @@ public class ProductionSettingsCheck implements EnvironmentPostProcessor, Ordere
             }
         }
 
+        String proxySecret = env.getProperty("tabletap.web.trusted-proxy.secret");
+        if (!blank(proxySecret) && (proxySecret.length() < 32 || proxySecret.startsWith("$"))) {
+            problems.add("TRUSTED_PROXY_SECRET, when set, must be at least 32 characters and must not start with '$'");
+        }
+
         // Development conveniences that must be impossible in production
         if (env.flag("tabletap.identity.dev-secrets")) {
             problems.add("tabletap.identity.dev-secrets must be off (it generates throwaway keys)");

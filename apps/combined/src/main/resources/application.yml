@@ -50,6 +50,9 @@ spring.data.web.pageable:
 tabletap:
   web:
     allowed-origins: ${FRONTEND_ORIGIN}
+    trusted-proxy:                                          # DR-056: off unless the secret is set
+      secret: ${TRUSTED_PROXY_SECRET:}
+      client-ip-header: ${TRUSTED_PROXY_CLIENT_IP_HEADER:X-Real-IP}
   identity:
     jwt:
       issuer: ${JWT_ISSUER:tabletap}

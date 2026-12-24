@@ -7,8 +7,8 @@ spring:
       # Small on purpose (DR-053): one instance on a 512 MB machine with 0.1 CPU. Neon's smallest compute
       # allows about 105 direct connections, so this leaves room for migrations and a console session.
       maximum-pool-size: ${DB_POOL_SIZE:5}
-      minimum-idle: 1
-      idle-timeout: 300000        # ms: connections above the minimum close after 5 idle minutes
+      minimum-idle: 0             # an idle app keeps no connection open, so Neon can scale to zero (DR-055)
+      idle-timeout: 60000         # ms: an unused connection closes after one minute
       max-lifetime: 1500000       # ms (25 min)
       connection-timeout: 10000   # ms: allows for Neon waking a suspended compute
 

@@ -15,6 +15,7 @@ import javax.sql.DataSource;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
@@ -124,5 +125,23 @@ class ProcessedEventsTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("at least");
         assertThat(new ProcessedEventsProperties(java.time.Duration.ofDays(7), 1000, java.time.Duration.ofHours(1))
                 .retention()).isEqualTo(java.time.Duration.ofDays(7));
+    }
+
+    @Test
+    void theCleanupSkipsTheDatabaseWhenNothingWasRecordedSinceItsLastRun() {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("schema", SCHEMA);
+        ProcessedEventsCleanup cleanup = new ProcessedEventsCleanup(processed, beans.getBeanProvider(ModuleSchema.class),
+                new ProcessedEventsProperties(java.time.Duration.ofDays(7), 10, java.time.Duration.ofHours(1)));
+        jdbc.update("insert into processed_test.processed_events (consumer, event_id, processed_at) "
+                + "values ('a', ?, now() - interval '8 days')", UUID.randomUUID());
+
+        assertThat(cleanup.runIfNeeded()).as("first run after a start").isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from processed_test.processed_events", Integer.class)).isZero();
+        assertThat(cleanup.runIfNeeded()).as("nothing recorded since: no query").isFalse();
+
+        processed.runOnce(SCHEMA, "a", UUID.randomUUID(), () -> { });
+        assertThat(cleanup.runIfNeeded()).as("a new record: runs again").isTrue();
+        assertThat(cleanup.runIfNeeded()).isFalse();
     }
 }

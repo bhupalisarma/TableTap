@@ -19,6 +19,9 @@ import com.tabletap.common.ratelimit.RateLimitPolicy;
  * @param keyRetention         idempotency keys are forgotten after this long
  * @param waiterCalls          new "call waiter" requests allowed per table within {@code waiterCallPeriod}
  * @param waiterCallPeriod     the window of that limit
+ * @param sweepWhenIdle        true: the abandoned-placement sweep queries the database on every run. False
+ *                             (combined mode, DR-055): only within {@code abandon-after} plus two sweep intervals
+ *                             of this process's last placement activity or start
  */
 @Validated
 @ConfigurationProperties("tabletap.ordering")
@@ -27,7 +30,8 @@ public record OrderingProperties(
         @DefaultValue("5m") @NotNull Duration abandonAfter,
         @DefaultValue("24h") @NotNull Duration keyRetention,
         @DefaultValue("3") @Min(1) int waiterCalls,
-        @DefaultValue("10m") @NotNull Duration waiterCallPeriod) {
+        @DefaultValue("10m") @NotNull Duration waiterCallPeriod,
+        @DefaultValue("true") boolean sweepWhenIdle) {
 
     /** Calls per table: a stuck button or a bored child cannot flood the waiters' screens. */
     public RateLimitPolicy waiterCallPolicy() {

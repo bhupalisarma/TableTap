@@ -23,6 +23,8 @@ public class ProcessedEvents {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    /** Records this process has written (or tried to): the clean-up skips its run when this has not moved. */
+    private final java.util.concurrent.atomic.AtomicLong recorded = new java.util.concurrent.atomic.AtomicLong();
 
     public ProcessedEvents(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
@@ -30,6 +32,11 @@ public class ProcessedEvents {
     }
 
     /** @return {@code true} if the action ran, {@code false} if the event had already been processed */
+    /** How many records this process has written since it started (DR-055). */
+    public long recordedSinceStart() {
+        return recorded.get();
+    }
+
     public boolean runOnce(ModuleSchema schema, String consumer, UUID eventId, Runnable action) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
             int inserted = jdbc.update("insert into " + schema.name() + ".processed_events (consumer, event_id) "
@@ -37,6 +44,7 @@ public class ProcessedEvents {
             if (inserted == 0) {
                 return false;
             }
+            recorded.incrementAndGet();
             action.run();
             return true;
         }));

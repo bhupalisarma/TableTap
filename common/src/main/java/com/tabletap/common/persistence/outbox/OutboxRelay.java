@@ -1,12 +1,14 @@
 package com.tabletap.common.persistence.outbox;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +39,9 @@ import tools.jackson.databind.json.JsonMapper;
 public class OutboxRelay implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
-    private static final long CLEANUP_EVERY_N_RUNS = 600;
+    /** Published events are deleted at most this often, and only during a run that happens anyway. */
+    private static final Duration CLEANUP_EVERY = Duration.ofMinutes(10);
+    private static final Duration FIRST_RETRY = Duration.ofSeconds(1);
 
     private final ObjectProvider<ModuleOutbox> outboxes;
     private final EventPublisher publisher;
@@ -48,8 +52,15 @@ public class OutboxRelay implements SmartLifecycle {
     private final EventTracing tracing;
     private final AtomicBoolean wakeUpQueued = new AtomicBoolean();
     private volatile ScheduledExecutorService executor;
-    private long runs;
     private volatile boolean busUnavailable;
+    /** Events this process committed to an outbox; compared with {@link #appendsSeen} (DR-055). */
+    private final AtomicLong appendsCommitted = new AtomicLong();
+    private volatile long appendsSeen;
+    /** True until a run finds every outbox empty: at startup, and after a failed or partial run. */
+    private volatile boolean workLeft = true;
+    private Instant lastCleanup = Instant.MIN;
+    private final AtomicBoolean retryScheduled = new AtomicBoolean();
+    private Duration nextRetry = FIRST_RETRY;
 
     public OutboxRelay(ObjectProvider<ModuleOutbox> outboxes, EventPublisher publisher, TransactionTemplate transactions,
             JsonMapper jsonMapper, OutboxProperties properties, Clock clock) {
@@ -69,7 +80,12 @@ public class OutboxRelay implements SmartLifecycle {
 
     /** Creates the outbox for a module schema. */
     public ModuleOutbox outboxFor(String schema, JdbcTemplate jdbc) {
-        return new ModuleOutbox(schema, jdbc, jsonMapper, this::wakeUp, tracing);
+        return new ModuleOutbox(schema, jdbc, jsonMapper, this::appendCommitted, tracing);
+    }
+
+    private void appendCommitted() {
+        appendsCommitted.incrementAndGet();
+        wakeUp();
     }
 
     /** Asks for a run soon; several requests before the run starts collapse into one. */
@@ -80,17 +96,47 @@ public class OutboxRelay implements SmartLifecycle {
         }
     }
 
+    /**
+     * The fallback check (DR-055). With {@code pollWhenIdle} off it touches the database only when there may be
+     * something to publish: an event appended by this process since the last run, events a run left behind, or
+     * a fresh start (events committed before a crash).
+     *
+     * @return true if it ran
+     */
+    public boolean pollIfNeeded() {
+        if (properties.pollWhenIdle() || workLeft || appendsCommitted.get() != appendsSeen) {
+            runSafely();
+            return true;
+        }
+        return false;
+    }
+
+    /** True if the last run left events unpublished (or none has finished yet). */
+    public boolean hasWorkLeft() {
+        return workLeft;
+    }
+
     /** Publishes everything currently pending, synchronously. Used by the scheduler and by tests. */
     public synchronized void relayAll() {
+        appendsSeen = appendsCommitted.get();
+        workLeft = true;   // until this run gets through every outbox
+        boolean complete = true;
         for (ModuleOutbox outbox : outboxes.orderedStream().toList()) {
-            while (relayBatch(outbox) == properties.batchSize()) {
+            int published;
+            while ((published = relayBatch(outbox)) == properties.batchSize()) {
                 // a full batch: there may be more
             }
+            if (published < 0) {
+                complete = false;   // a failure or an unavailable bus: try again later
+            }
         }
-        if (++runs % CLEANUP_EVERY_N_RUNS == 1) {
-            Instant cutoff = clock.instant().minus(properties.retention());
+        Instant now = clock.instant();
+        if (!now.isBefore(lastCleanup.plus(CLEANUP_EVERY))) {
+            lastCleanup = now;
+            Instant cutoff = now.minus(properties.retention());
             outboxes.orderedStream().forEach(o -> o.deletePublishedBefore(cutoff));
         }
+        workLeft = !complete;
     }
 
     private int relayBatch(ModuleOutbox outbox) {
@@ -142,7 +188,36 @@ public class OutboxRelay implements SmartLifecycle {
         try {
             relayAll();
         } catch (RuntimeException e) {
+            workLeft = true;
             log.warn("Outbox relay run failed: {}", e.toString());
+        }
+        if (workLeft) {
+            scheduleRetry();
+        } else {
+            nextRetry = FIRST_RETRY;
+        }
+    }
+
+    /**
+     * Without idle polling, events a run left behind are retried with backoff (1 s, 2 s, 4 s, ... up to the poll
+     * interval), so a failure never waits longer than the fallback window (DR-055). With idle polling the
+     * regular poll retries them.
+     */
+    private void scheduleRetry() {
+        ScheduledExecutorService current = executor;
+        if (properties.pollWhenIdle() || current == null || !retryScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        Duration delay = nextRetry;
+        Duration doubled = nextRetry.multipliedBy(2);
+        nextRetry = doubled.compareTo(properties.pollInterval()) > 0 ? properties.pollInterval() : doubled;
+        try {
+            current.schedule(() -> {
+                retryScheduled.set(false);
+                runSafely();
+            }, delay.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException stopping) {
+            retryScheduled.set(false);
         }
     }
 
@@ -150,7 +225,8 @@ public class OutboxRelay implements SmartLifecycle {
     public void start() {
         executor = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("outbox-relay").daemon(true).factory());
         long period = properties.pollInterval().toMillis();
-        executor.scheduleWithFixedDelay(this::runSafely, period, period, TimeUnit.MILLISECONDS);
+        executor.execute(this::runSafely);   // events committed before a restart
+        executor.scheduleWithFixedDelay(this::pollIfNeeded, period, period, TimeUnit.MILLISECONDS);
     }
 
     @Override
