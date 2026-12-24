@@ -13,11 +13,17 @@ const ready = (host: string, transforms: object[] = [secretHeader]) => ({
 });
 
 describe("Vercel deployment settings", () => {
-  it("the committed vercel.json routes /api with the secret header, and still has the placeholder host", () => {
+  it("the committed vercel.json routes /api, with the secret header, to the Render service", () => {
     expect(committed.routes.map((r) => r.src)).toEqual(["/api/(.*)"]);
     expect(committed.rewrites.map((r) => r.source)).toEqual(["/(.*)"]);
+    expect(checkDeployConfig(committed, { VITE_WS_URL: "wss://tabletap-itny.onrender.com/ws" })).toEqual([]);
     expect(checkDeployConfig(committed, { VITE_WS_URL: "wss://x.onrender.com/ws" }))
-      .toEqual([expect.stringContaining("REPLACE-WITH-RENDER-SERVICE")]);
+      .toEqual([expect.stringContaining("different backends")]);
+  });
+
+  it("refuses the placeholder host", () => {
+    expect(checkDeployConfig(ready("REPLACE-WITH-RENDER-SERVICE.onrender.com"), { VITE_WS_URL: "wss://x.onrender.com/ws" }))
+      .toEqual(expect.arrayContaining([expect.stringContaining("REPLACE-WITH-RENDER-SERVICE")]));
   });
 
   it("accepts a backend host that matches VITE_WS_URL", () => {

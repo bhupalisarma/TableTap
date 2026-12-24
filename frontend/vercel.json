@@ -7,7 +7,7 @@
   "routes": [
     {
       "src": "/api/(.*)",
-      "dest": "https://REPLACE-WITH-RENDER-SERVICE.onrender.com/api/$1",
+      "dest": "https://tabletap-itny.onrender.com/api/$1",
       "transforms": [
         {
           "type": "request.headers",

@@ -146,7 +146,7 @@ Stop it with Ctrl+C, then delete the branch, or keep it for development. Never l
 **Startup time:** on one core of a developer laptop, the app was ready in about 20 s (Phase 9a). Render's free instance has 0.1 CPU, and its startup time there has not been measured. Expect it to be much slower. Render also needs about a minute to wake a sleeping free service.
 
 ### Step 4: Vercel project
-1. Edit `frontend/vercel.json`: replace `REPLACE-WITH-RENDER-SERVICE.onrender.com` in the `/api` route with the Render host from step 3. Commit it.
+1. Edit `frontend/vercel.json`: replace `REPLACE-WITH-RENDER-SERVICE.onrender.com` in the `/api` route with the Render host from step 3. Commit it. (Done: the route points at `tabletap-itny.onrender.com`.)
 2. New Vercel project from the repository.
    - Root Directory: `frontend`.
    - Framework, install and build commands and the output directory come from `vercel.json` (`vite`, `npm ci`, `npm run build:vercel`, `dist`).

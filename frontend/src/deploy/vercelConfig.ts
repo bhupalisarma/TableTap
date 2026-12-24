@@ -73,7 +73,7 @@ export function checkDeployConfig(vercel: unknown, env: { VITE_WS_URL?: string }
     if (!match) {
       problems.push(`VITE_WS_URL must be wss://<backend host>/ws, not "${ws}"`);
     } else if (apiHost && match[1] !== apiHost) {
-      problems.push(`VITE_WS_URL (${match[1]}) and the /api rewrite (${apiHost}) point at different backends`);
+      problems.push(`VITE_WS_URL (${match[1]}) and the /api route (${apiHost}) point at different backends`);
     }
   }
   return problems;
