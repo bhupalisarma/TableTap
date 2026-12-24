@@ -53,11 +53,37 @@ server:
   port: ${GATEWAY_PORT:8080}
   shutdown: graceful
 
+# Observability: the same settings as common's tabletap-observability.yml (the gateway does not use common).
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus   # /actuator/prometheus needs the scrape token (METRICS_TOKEN, DR-047)
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
   endpoint:
     health:
       probes:
@@ -67,7 +93,14 @@ management:
     redis:
       enabled: false   # Redis down only disables the coarse rate limit (fail open)
 
+logging:
+  structured:
+    format:
+      console: ecs
+
 tabletap:
+  metrics:
+    token: ${METRICS_TOKEN:}   # >= 32 characters; unset means nothing can scrape /actuator/prometheus
   gateway:
     jwks-url: ${IDENTITY_JWKS_URL:http://localhost:8081/.well-known/jwks.json}
     jwt-issuer: ${JWT_ISSUER:tabletap}

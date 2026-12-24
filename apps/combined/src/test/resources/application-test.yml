@@ -2,6 +2,8 @@
 tabletap:
   internal-api:
     token: test-only-internal-token-not-a-secret-0001   # so the internal API contract can be tested
+  metrics:
+    token: test-only-metrics-token-not-a-secret-00001   # so the scrape endpoint can be tested
 
   web:
     allowed-origins: http://localhost:5173

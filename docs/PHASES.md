@@ -1,6 +1,6 @@
 # Phase log
 
-## Phase 8: Observability, load testing, and four owner items (in progress)
+## Phase 8: Observability, load testing, and four owner items (waiting for review)
 
 Requested by the owner when approving Phase 7. Run unattended. The owner asked for 8.1 to 8.3 to be committed on their own before the rest.
 
@@ -23,6 +23,55 @@ Requested by the owner when approving Phase 7. Run unattended. The owner asked f
 ### Decisions recorded from the Phase 7 review
 - The diner menu's dark mode follows the phone's setting (DR-043); UI-SPEC updated.
 - The refresh token moves to an httpOnly cookie in Phase 9; DR-041 is unchanged (DR-045).
+
+### 8.4 Tracing, metrics, JSON logs (DR-046 to DR-048)
+- **Tracing:**
+  - Micrometer Tracing with the OpenTelemetry bridge in every service and the combined app.
+  - W3C trace context crosses the gateway and the services' HTTP clients.
+  - The request's trace ID is in every log line, `X-Trace-Id` and every error body. The gateway's own errors now use the request's trace instead of a random ID.
+  - Export to Jaeger is opt-in (`TRACING_EXPORT_ENABLED`). The microservices start script turns it on and starts Jaeger.
+- **Metrics:**
+  - `/actuator/prometheus` on all seven apps, readable only with `METRICS_TOKEN`.
+  - Its own security chain in the services; a filter, plus an exemption from the JWT check, in the gateway.
+  - No Prometheus or Grafana, by the owner's decision. `docs/DESIGN.md` section 8 explains how to scrape and graph the metrics.
+- **Logs:** JSON (Elastic Common Schema) by default everywhere, not only in `prod`.
+- **Found and fixed:** the property that turns trace export off had been renamed in Spring Boot 4 (`management.tracing.export.otlp.enabled`). With the old name, the app kept trying to send spans to a collector that was not running. Under load, that cost CPU and logged errors. A test now proves no exporter exists when export is off.
+- **Found by the full build and fixed:**
+  - *Error trace ID:* when an error is rendered on the `/error` dispatch, tracing can start a new trace, so the error body named a different trace than the `X-Trace-Id` header. `TraceIds.current()` now takes the ID `TraceIdFilter` gave the request, and uses the logging context only outside a request. The existing test `CombinedModeIntegrationTest.errorsRaisedOutsideControllersUseTheStandardFormatAndKeepTheTraceId` caught it in the full build; it had passed in an earlier run.
+  - *Test cleanup race:* the WebSocket test client's cleanup could fail when the server had just closed a connection it refused (`RealtimeTest.clientsCannotSendMessages`, in `@AfterEach`). Cleanup now treats "already closed" as closed. The test's assertion is unchanged.
+- **Tools:**
+  - `scripts/install-observability-tools.sh` installs Jaeger 2.23.0 and k6 2.4.0 from their official GitHub releases, with checksums verified, under `~/.local` without root.
+  - The first k6 download stalled. It was stopped and retried with connect and total time limits, then installed with a verified checksum.
+- **Local only:** every service listens on 127.0.0.1 in the start script (`SERVER_ADDRESS`), and so does Jaeger (`scripts/observability/jaeger-local.yaml`; its default configuration listens on all interfaces). `docker-compose.microservices.yml` gained a Jaeger service; it is not run, because there is no Docker locally.
+- **Tests:** `ObservabilityTest`, 5 new: scrape token required and user tokens refused; trace continued in header and body; a new trace per request; JSON log line with the trace ID; no exporter when export is off. `GatewayRoutingTest` has 2 new: trace passed on to the service and named in the gateway's errors; scrape token.
+- **Checked on the microservices stack:**
+  - Jaeger received spans from all six services.
+  - One order placement is one trace across the gateway, ordering-service and catalog-service (the stock reservation).
+  - Each service's `/actuator/prometheus` returned 401 without the token and metrics with it.
+  - `ss -ltnp` showed every listener on 127.0.0.1.
+
+### 8.5 Load tests (k6) and DESIGN.md
+- **k6:** `load/prepare.sh` (localhost only) creates a separate restaurant with 8 signed-in diners. `load/tabletap.js` reads the menu and places orders on a dish with limited stock, resends 1 in 5 orders with the same key, and checks the stock against the app's order count at the end.
+- **Three measured runs** against the combined app on one laptop, recorded in `docs/DESIGN.md` section 9 with the machine's specification:
+  - At 50 menu reads and 10 orders a second, every target was met.
+  - At 200 + 25 and 400 + 50, the latency targets were missed.
+  - Stock and idempotency held in every run.
+  - Two earlier runs, made while trace export was misconfigured, were discarded.
+- **`docs/DESIGN.md` completed:** requirements and targets, capacity estimates (labelled as estimates), architecture diagram, data ownership, scaling, consistency, failure modes with their tests, observability, load-test results, and DR-046 to DR-048.
+
+### Verification
+- **Before the 8.1–8.3 commit:** the broker tests against RabbitMQ and Redis in WSL (24 in `platform/microservices`), the new combined-app tests, 48 frontend unit tests and three Playwright flows.
+- **After 8.4–8.5:**
+  - All container-tagged tests against RabbitMQ and Redis in WSL: Rabbit, Redis, lost events and the gateway's Redis rate limit.
+  - The microservices end-to-end test on the stack with Jaeger. Before the two fixes above, it passed on the third run. The first two failed on slow first requests just after the services started, while Maven was compiling on the same laptop: the owner sign-up took 12.3 s in identity-service, beyond the gateway's 10 s response timeout (504); then the first WebSocket connection took over 5 s. Nothing was changed between those runs. On the final code, with only the e2e module built, it passed on the first run.
+  - Frontend: 48 unit tests, and all four Playwright flows against the combined app (rerun on the final code: all pass).
+  - `./mvnw clean verify` on the final code: exit 0. 482 tests in 77 suites across all modules, 0 failures, 0 errors, 0 skipped (465 before Phase 8). Container-tagged and microservices end-to-end tests are not part of the default build and ran separately, as above.
+- **Localhost only:** everything started in this phase listened on 127.0.0.1 only, checked with `ss -ltnp` after each start: the combined app, the six services, Vite, the private test PostgreSQL, and Jaeger with its UI, query and OTLP ports. k6's own API was given `--address 127.0.0.1:6565`.
+
+### Open points (not changed; for the owner)
+- **Cold first requests through the gateway:** on this laptop the first sign-up and the first WebSocket connection after a fresh start of all six services can exceed the gateway's 10 s response timeout or the test client's 5 s connect wait. Options: warm the services up in the start script, raise the gateway's response timeout, or leave it, since it only affects a cold local start.
+- **`processed_events` grows without pruning** (DESIGN.md section 2): a retention job would be needed at scale.
+- **Traces end at the outbox** (DR-046): carrying the trace context in the event envelope would join a change and its consumers in one trace.
 
 ## Phase 7: Frontend (approved 2026-12-24)
 

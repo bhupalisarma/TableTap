@@ -2,7 +2,8 @@
 # scripts/install-deps.sh + scripts/start-microservices.sh (see README).
 #   cp .env.microservices.example .env.microservices   (fill in the change-me values)
 #   docker compose -f docker-compose.microservices.yml --env-file .env.microservices up --build
-# Gateway: http://localhost:8080. Only the gateway (and the RabbitMQ UI) are published on the host.
+# Gateway: http://localhost:8080. Only the gateway, the RabbitMQ UI and the Jaeger UI (traces,
+# http://localhost:16686) are published on the host. Not run by the project: there is no Docker locally.
 x-service: &service
   build:
     context: .
@@ -20,8 +21,15 @@ x-service-env: &service-env
   REDIS_HOST: redis
   IDENTITY_JWKS_URL: http://identity-service:8081/.well-known/jwks.json
   CATALOG_SERVICE_URL: http://catalog-service:8082
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
 
 services:
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0   # the version scripts/install-observability-tools.sh installs
+    ports:
+      - "127.0.0.1:16686:16686"   # UI
+
+
   postgres:
     image: postgres:18
     environment:
@@ -101,6 +109,7 @@ services:
       CATALOG_SERVICE_URL: http://catalog-service:8082
       ORDERING_SERVICE_URL: http://ordering-service:8083
       REALTIME_SERVICE_URL: http://realtime-service:8084
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     ports:
       - "127.0.0.1:8080:8080"
 

@@ -4,6 +4,8 @@
 spring:
   application:
     name: tabletap
+  config:
+    import: classpath:tabletap-observability.yml   # metrics, tracing and JSON logs (common)
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -28,10 +30,7 @@ server:
     include-message: never
 
 management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
+  # Endpoint exposure, metrics and tracing: tabletap-observability.yml
   endpoint:
     health:
       probes:

@@ -1,19 +1,277 @@
 # TableTap system design
 
-**Status:** in progress. The decision log grows phase by phase; the remaining sections are written in Phase 8, with load-test results recorded only from real runs.
+**Status:** complete for Phase 8. The decision log keeps growing in later phases. Every number in section 9 was measured; targets and estimates are labelled as such.
 
 ## Contents
-1. Requirements and non-functional targets (Phase 8)
-2. Capacity estimates (Phase 8)
-3. Architecture diagram (Phase 8)
-4. Data ownership per service (Phase 8)
-5. Scaling approach (Phase 8)
-6. Consistency model: outbox, idempotency (Phase 8)
-7. Failure modes and how each was tested (Phase 8)
-8. Load-test results (Phase 8)
-9. [Decision log](#9-decision-log)
+1. [Requirements and non-functional targets](#1-requirements-and-non-functional-targets)
+2. [Capacity estimates](#2-capacity-estimates)
+3. [Architecture](#3-architecture)
+4. [Data ownership per service](#4-data-ownership-per-service)
+5. [Scaling approach](#5-scaling-approach)
+6. [Consistency model](#6-consistency-model)
+7. [Failure modes and how each was tested](#7-failure-modes-and-how-each-was-tested)
+8. [Observability](#8-observability)
+9. [Load-test results](#9-load-test-results)
+10. [Decision log](#10-decision-log)
 
-## 9. Decision log
+## 1. Requirements and non-functional targets
+
+### Functional requirements
+TableTap is QR ordering for restaurants, for many restaurants on one platform.
+- **Diner:** scans the table's QR code, verifies their email with a one-time code, joins the table's open session, browses the menu, orders, calls a waiter, asks for the bill and splits it equally or by items.
+- **Kitchen:** sees orders live and moves them through `PLACED → ACCEPTED → PREPARING → READY → SERVED` (or `REJECTED`).
+- **Waiter:** sees table activity and waiter calls live, acknowledges calls, marks items served and bills paid. Paying closes the table session.
+- **Owner:** manages the restaurant, tables and QR codes (generate, rotate), the menu (including CSV import), availability, stock and staff (invite, deactivate), and sees all orders.
+- Payment happens at the counter; there is no payment integration.
+
+### Non-functional requirements
+**Rules (hard, proven by tests):**
+- **Tenant isolation:** every read and write is scoped by the restaurant in the caller's token. Every endpoint group has a tenant-isolation test.
+- **No overselling:** stock is reserved with one conditional update. Concurrency tests and the k6 runs check it (section 9).
+- **No duplicate orders:** a repeated idempotency key returns the original order.
+- **No lost events:** the transactional outbox, idempotent consumers, and in microservices mode the full topology declared by every service plus mandatory publishing (DR-036).
+- **Security:** sign-in codes hashed, expiring and locking; rate limits on sign-in, login and waiter calls; JWTs signed with asymmetric keys; CORS limited to the frontend.
+
+**Targets (not measurements):**
+
+| Target | Value | Where checked |
+|---|---|---|
+| Menu read latency, p95 | < 200 ms | k6 threshold (section 9) |
+| Order placement latency, p95 | < 500 ms | k6 threshold (section 9) |
+| Unexpected errors under the target load | 0 | k6 threshold (section 9) |
+| A live update (order status, waiter call) reaching a screen | < 2 s after the change | Not measured. Playwright checks that it arrives without a reload, within its 15 s wait. |
+| Availability, hosted combined mode | none: free hosting (Render's free instances sleep when idle) | n/a |
+
+## 2. Capacity estimates
+
+These are estimates from assumptions, not measurements. They size the design; section 9 holds the measured numbers.
+
+| Assumption | Value |
+|---|---|
+| Restaurants | 500 |
+| Tables per restaurant | 20 (10,000 tables) |
+| Share of tables occupied at the busiest hour | 50% (5,000 table sessions) |
+| Diners per table | 3 (15,000 diners signed in at once) |
+| Orders per table session; session length | 3; 60 minutes |
+| Menu loads per diner per session | 5 |
+| Order status changes per order | 4 (accepted, preparing, ready, served) |
+| Staff screens open per restaurant | 4 |
+| Table turns per table per day | 4 |
+| Lines per order | 3 |
+
+**Derived, at the busiest hour:**
+- **Orders:** 5,000 sessions × 3 ÷ 3,600 s ≈ 4.2 orders/s.
+- **Menu reads:** 15,000 × 5 ÷ 3,600 s ≈ 21 reads/s. They are served from the cache, which a menu change invalidates by version (DR-006).
+- **Events:** about 4.2 `OrderPlaced` plus 16.7 `OrderStatusChanged` per second, plus waiter calls and bills: about 25 events/s.
+- **WebSocket connections:** 15,000 diners plus 2,000 staff, about 17,000 open at once.
+- **Sign-in codes:** 15,000 diners an hour ≈ 4.2 emails/s at the busiest hour.
+
+**Storage, per day:**
+- Orders: 500 restaurants × 20 tables × 4 turns × 3 orders = 120,000 orders a day.
+- Bytes: an order row (about 300 B), 3 lines (about 200 B each) and 5 status-history rows (about 150 B each) come to about 1.65 KB per order, before indexes.
+- So about 200 MB a day, or about 72 GB a year, in ordering's database.
+- Published outbox rows are deleted after an hour. Idempotency keys are deleted after their retention period. Processed-event IDs are kept, one small row per event per consumer, and would need pruning at this scale (not done).
+
+**What the estimate says:** the measured combined app on one laptop sustained 50 menu reads and 10 orders a second within the targets (section 9). That is above the estimated busiest-hour rate for 500 restaurants. But the test used 8 diners, not 17,000 WebSocket connections, and its single database was on the same machine. The WebSocket fan-out and the email rate are the parts not load-tested.
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        D[Diner phone]
+        K[Kitchen display]
+        W[Waiter phone]
+        O[Owner dashboard]
+    end
+    D & K & W & O -->|HTTPS, WebSocket| GW[Gateway<br/>routing, token check, rate limit]
+    GW --> ID[identity]
+    GW --> CA[catalog]
+    GW --> OR[ordering]
+    GW --> RT[realtime<br/>STOMP over WebSocket]
+    OR -->|reserve stock, HTTP + service token| CA
+    ID -->|resolve table, HTTP + service token| CA
+    ID & CA & OR -->|outbox relay| MQ[(RabbitMQ<br/>topic exchange,<br/>queue + DLQ per consumer)]
+    MQ --> CA & ID & OR & RT
+    MQ --> NO[notification]
+    NO -->|SMTP| EM[Email service]
+    ID --- DBI[(identity DB)]
+    CA --- DBC[(catalog DB)]
+    OR --- DBO[(ordering DB)]
+    RT --- DBR[(realtime DB)]
+    NO --- DBN[(notification DB)]
+    CA & ID & GW & RT -.->|cache, rate limits, fan-out| RD[(Redis)]
+    ID & CA & OR & RT & NO & GW -.->|OTLP traces| JG[Jaeger]
+```
+
+- **Microservices mode** is drawn above. Each module runs as its own service with its own database. The gateway is the only entry point.
+- **Combined mode** runs every module in one Spring Boot app with one PostgreSQL database, one schema per module. The same interfaces have in-memory implementations: the event bus, cache (Caffeine), rate limits and WebSocket broadcast. There is no gateway, RabbitMQ or Redis.
+- Business code does not know which mode it runs in. Only Spring profiles differ.
+
+## 4. Data ownership per service
+
+Each module owns its tables. No module reads another's (ArchUnit `ModuleBoundaryTest` and `MigrationBoundaryTest`). Copies of another module's data are kept from events and are named as copies.
+
+| Service | Owns | Local copies, kept from events |
+|---|---|---|
+| identity | `staff_users`, `staff_invitations`, `refresh_tokens`, `diner_otps`, `diner_identities` | `restaurant_names` (catalog's `RestaurantNamed`, DR-036) |
+| catalog | `restaurants`, `tables`, `menu_categories`, `menu_items` (stock included), `stock_reservations` | `open_table_sessions` (ordering's session events, DR-034) |
+| ordering | `table_sessions`, `session_diners`, `orders`, `order_items`, `order_status_history`, `order_numbers`, `waiter_calls`, `bills`, `bill_shares`, `bill_item_assignments`, `idempotency_keys` | `table_token_generations` (catalog's `TableTokenRotated`, DR-029) |
+| realtime | none | `table_token_generations` (DR-033) |
+| notification | none | none |
+
+Every module with consumers keeps `processed_events` (duplicates ignored). Identity, catalog and ordering also keep `outbox_events`.
+
+## 5. Scaling approach
+
+- **Stateless services:** sessions are JWTs, and rate limits, cache and live-update fan-out are in Redis. Any service can run as several instances behind the gateway.
+- **Events:** each consumer has one queue, and its instances are competing consumers on it. Each outbox relay claims rows with `FOR UPDATE SKIP LOCKED`, so several instances relay without sending an event twice from the same batch.
+- **Reads:**
+  - The menu is cached per restaurant, with the menu version in the key, so a change is visible at once.
+  - Cache misses go to the owning service's database only.
+  - Read replicas are not used. They would need the version check to tolerate replica lag.
+- **Writes:**
+  - Stock is one conditional `UPDATE` per dish line, so contention is per dish, not per restaurant.
+  - Order numbers lock one counter row per restaurant (DR-037). That serialises order placement within one restaurant, but not across restaurants.
+- **Databases:** one per service, so each can be sized and moved separately. Partitioning by `restaurant_id` is the natural next step; every table already has it.
+- **WebSocket:** realtime instances fan out through Redis pub/sub (DR-026). Connection counts per instance are not load-tested (section 2).
+- **Measured limit:** see section 9. On one laptop, the combined app stopped meeting the targets somewhere between about 60 and 225 requests a second. A second instance needs microservices mode, or Redis-backed fan-out.
+
+## 6. Consistency model
+
+- **Within a service:** PostgreSQL transactions.
+  - Placing an order claims the idempotency key, reserves stock in catalog (a separate call, with a compensating release on failure, DR-012) and records the order with its outbox event.
+  - Saving a dish is one transaction (DR-044).
+- **Between services: eventual consistency through events.**
+  - *Transactional outbox:* the event is written with the change and relayed after commit, in order per module, until the broker confirms it.
+  - *Unroutable events* stay in the outbox (DR-036).
+  - *Failures:* an event that keeps failing for another reason is parked after 10 attempts, visible for investigation.
+  - *Delivery:* at least once. Consumers record event IDs and ignore duplicates (`processed_events`, in the same transaction as their effect).
+  - *Failed consumers:* messages are retried with backoff, then moved to the consumer's dead-letter queue (microservices mode).
+- **Idempotency:**
+  - Order placement needs an `Idempotency-Key`. The same key with the same body returns the original order; the same key with a different body is refused.
+  - Emails carry the event ID, so a redelivery does not send twice (EmailIdempotencyTest).
+- **Ordering of related events:**
+  - Copies kept from events carry versions or generations: token generations, the restaurant name version.
+  - An older or repeated event never overwrites a newer value.
+- **Synchronous calls** (stock reservation, table resolution) are bounded by timeouts, retried only when safe, and behind circuit breakers. They fail with a retryable `503`, never a half-done change (DR-022).
+
+## 7. Failure modes and how each was tested
+
+| Failure | Behaviour | Test |
+|---|---|---|
+| Two orders race for the last portions | Exactly the stock is sold, the rest refused | `OrderPlacementTest` (concurrency), `StockReservationsTest`, k6 runs (section 9) |
+| A diner's phone sends the order twice | One order; the repeat returns it | `OrderPlacementTest`, k6 (1 in 5 orders resent) |
+| RabbitMQ down | Reported as the bus being unavailable: events wait in the outbox without spending attempts, requests still succeed | `RabbitUnavailableTest`, `OutboxRelayTest` |
+| An event published before its consumer's queue exists | Every service declares the whole topology; an unroutable event stays in the outbox and is retried | `LostEventsContainerTest` (RabbitMQ in WSL), `RabbitTopologyTest` |
+| An event delivered twice, also in parallel | Its effect happens once | `ProcessedEventsTest`, `EmailIdempotencyTest`, `RealtimeTest` |
+| A consumer keeps failing | Retried with backoff, then dead-lettered without blocking other consumers | `RabbitEventBusContainerTest` (RabbitMQ in WSL) |
+| A consumer's service down | Its events wait in its queue | `RabbitEventBusContainerTest` |
+| Redis down | Cache misses, rate limits fall back to each instance, live updates stay local | `RedisUnavailableTest`, `GatewayRateLimitFallbackTest` |
+| Catalog down while ordering reserves stock | Retryable `503 SERVICE_UNAVAILABLE`, nothing half-saved | `CatalogOutageTest`, `CatalogClientTest` |
+| A service down behind the gateway | `503` in the common error format with `Retry-After` | `GatewayRoutingTest` |
+| A forged, expired or foreign token | `401` at the gateway and at every service | `GatewayRoutingTest`, `StaffAuthFlowTest`, tenant-isolation tests |
+| Another restaurant's staff | `404` for any of its data | `*TenantIsolationTest` (identity, catalog, ordering), `TopicAccessTest` |
+| Sign-in code guessing | Locks after 5 tries, also under parallel guesses; requests rate-limited per email (and per IP) | `DinerOtpTest`, `DinerSignInTest`, `IdentityConcurrencyTest`, `RateLimitTest` |
+| A refresh token stolen and reused | The whole token family is revoked | `StaffAuthFlowTest`, `IdentityConcurrencyTest` |
+| Catalog's response to a reservation lost | The retry reserves once; stock held by an abandoned placement is given back | `CatalogOutageTest`, `StockReservationsTest` |
+| An old QR code after rotation | Refused; live connections at that table cut off | `TablesTest`, `DinerSignInTest`, `RealtimeTest` |
+| A dish save failing part-way | Nothing saved | `DishSaveTest` |
+| Overload (more requests than the machine can serve) | Latency grows and k6 drops iterations; no wrong results. In an earlier, discarded run, one request got a `500` when the 10-connection database pool ran out. Stock stays exact. | k6 runs 2 and 3 (section 9) |
+
+## 8. Observability
+
+**Health.** `/actuator/health/liveness` and `/actuator/health/readiness` on every service. Readiness depends on PostgreSQL only (DR-028). These are open; nothing else under `/actuator` is.
+
+**Logs** (DR-048).
+- One JSON object per line (Elastic Common Schema) on the console of every app. During a request each line includes the trace and span IDs.
+- In microservices mode they go to `logs/<service>.log`. For example, all lines of one request across services:
+  `grep -h '"<trace-id>"' logs/*-service.log logs/gateway.log | jq -c '{t: ."@timestamp", svc: .service.name, msg: .message}'`
+
+**Traces** (DR-046).
+- Every request has a W3C trace that crosses the gateway and the services. Its ID is returned in `X-Trace-Id` and in `traceId` in every error, so a user's bug report leads straight to the trace and the log lines.
+- *Microservices mode:* `scripts/start-microservices.sh` starts Jaeger on 127.0.0.1 and turns export on. To view: open http://localhost:16686, choose a service, or paste a trace ID.
+- *Combined mode:* set `TRACING_EXPORT_ENABLED=true`, and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` if the collector is not on `localhost:4318`.
+
+**Metrics** (DR-047).
+- `GET /actuator/prometheus` with `Authorization: Bearer $METRICS_TOKEN` on each service: the combined app on 8080, or in microservices mode the gateway on 8080, identity 8081, catalog 8082, ordering 8083, realtime 8084, notification 8085.
+- Useful series:
+
+| Question | Series |
+|---|---|
+| Request rate, errors, latency per endpoint | `http_server_requests_seconds_count`, `_bucket` (tags `uri`, `method`, `status`, `outcome`, `application`) |
+| Database pool saturation | `hikaricp_connections_active`, `hikaricp_connections_pending`, `hikaricp_connections_timeout_total` |
+| JVM | `jvm_memory_used_bytes`, `jvm_gc_pause_seconds`, `jvm_threads_live_threads`, `process_cpu_usage` |
+| RabbitMQ client (microservices mode) | `rabbitmq_published_total`, `rabbitmq_consumed_total`, `rabbitmq_rejected_total` |
+| Calls between services | `http_client_requests_seconds_*` |
+
+**How someone would scrape and graph them** (not part of the project, by the owner's decision).
+1. Install Prometheus, then scrape every service with the token. In `prometheus.yml`:
+   ```yaml
+   scrape_configs:
+     - job_name: tabletap
+       metrics_path: /actuator/prometheus
+       scrape_interval: 15s
+       authorization:
+         type: Bearer
+         credentials_file: /path/to/metrics-token   # the value of METRICS_TOKEN, readable by Prometheus only
+       static_configs:
+         - targets: [localhost:8080, localhost:8081, localhost:8082, localhost:8083, localhost:8084, localhost:8085]
+   ```
+2. Graph with Prometheus's own UI, or add Grafana with Prometheus as a data source. Useful queries:
+   - p95 latency per endpoint: `histogram_quantile(0.95, sum by (application, uri, le) (rate(http_server_requests_seconds_bucket[5m])))`
+   - request rate: `sum by (application) (rate(http_server_requests_seconds_count[1m]))`
+   - share of 5xx: `sum(rate(http_server_requests_seconds_count{outcome="SERVER_ERROR"}[5m])) / sum(rate(http_server_requests_seconds_count[5m]))`
+   - pool pressure: `max by (application) (hikaricp_connections_pending)`
+3. Alert on the targets in section 1. For example, p95 of `GET /api/v1/menu` above 200 ms for 5 minutes, any 5xx rate above 1%, or pending database connections above 0 for a minute (this phase's overload runs showed the pool is the first thing to run out).
+4. For a hosted deployment, keep the endpoint behind the token, or reachable only from the scraper's network.
+
+## 9. Load-test results
+
+**What was run:** `load/tabletap.js` (k6) against the combined app, after `load/prepare.sh` had created a separate restaurant with 8 signed-in diners at 8 tables.
+- **Scenarios:** two at fixed arrival rates for 60 s each.
+  - *menu:* diners read the menu.
+  - *orders:* diners place orders, each taking 1 portion of a dish with limited stock plus 1 unlimited dish. 1 in 5 successful orders is sent again with the same idempotency key.
+- **Teardown:** compares the dish's remaining stock with the number of orders the app reports.
+
+**Machine and setup.** These figures describe this setup only:
+- **Laptop:** 12th Gen Intel Core i5-1235U (6 cores, 12 threads), 7.6 GiB RAM visible to WSL2 (Linux 5.15) on Windows.
+- **Software:** OpenJDK 21.0.13, the combined app as a jar (`DB_POOL_SIZE` default 10), and PostgreSQL 18.7 (Zonky's embedded binaries) on the same machine. k6 2.4.0 ran on the same machine too, so k6 and the app competed for CPU.
+- **Settings:** trace export off (the default), JSON logs to a file.
+- **Date:** 2026-12-24.
+
+| Run | Target rate (menu + orders per s) | Requests (rate achieved) | Dropped iterations | Menu latency med / p95 / p99 | Order latency med / p95 / p99 | Orders placed / refused (sold out) / replayed | Unexpected responses | Stock check |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 50 + 10 | 3,662 (61.0/s) | 0 | 3.9 / 6.8 / 12.3 ms | 18.1 / 36.7 / 70.9 ms | 300 / 300 / 59 | 0 | started 300, left 0, orders 300 |
+| 2 | 200 + 25 | 13,569 (225.9/s) | 217 | 5.0 / 471.8 / 934.3 ms | 38.6 / 1,736.8 / 2,640.6 ms | 1,471 / 0 / 282 | 0 | started 1,500, left 29, orders 1,471 |
+| 3 | 400 + 50 | 21,939 (365.3/s) | 5,472 | 33.1 / 767.5 / 1,331.1 ms | 543.3 / 2,580.1 / 3,749.2 ms | 2,000 / 825 / 407 | 0 | started 2,000, left 0, orders 2,000 |
+
+**What it shows:**
+- **Run 1 met every target:** menu p95 6.8 ms against 200 ms, and order p95 36.7 ms against 500 ms. It ran at about three times the estimated busiest-hour rate for 500 restaurants (section 2).
+- **Runs 2 and 3 missed the latency targets.** Medians stayed low but the tails grew, and k6 could not start every iteration on time.
+  - The exact rate where the targets stop holding on this machine is somewhere between runs 1 and 2. It was not searched for.
+  - The likely limits are CPU (shared with PostgreSQL and k6), the 10-connection database pool and the per-restaurant order counter row (all orders were for one restaurant; DR-037). These were not profiled separately.
+- **Correctness held in every run:**
+  - The stock never went below zero.
+  - The number of orders always equalled the portions taken.
+  - Every repeated key returned the same order.
+  - There were no responses other than placed or sold out.
+  - In run 2, 29 portions were left because 25 orders a second for 60 s is 1,500 attempts, and some attempts were dropped.
+- **Earlier invalid runs:** two runs made earlier in this phase are not counted. Trace export was misconfigured and on, with no collector, which added load (DR-046). One of them got one `500` when the database pool ran out under overload. The stock was still exact.
+
+**Not load-tested:**
+- *Microservices mode:* a load test through the gateway from one machine would mostly measure the gateway's per-IP limit (300 a minute by default).
+- *WebSocket fan-out at many connections, and the email rate.*
+- *Several restaurants at once:* the runs used one restaurant.
+
+**To reproduce:**
+```
+load/prepare.sh                                        # LIMITED_STOCK=..., TABLETAP_APP_LOG=... as needed
+k6 run --address 127.0.0.1:6565 -e MENU_RATE=50 -e ORDER_RATE=10 load/tabletap.js
+```
+Each run signs in 8 diners. With the default limit of 20 email codes per IP per hour, a restart of the local app (limits are in memory in combined mode) or a wait is needed after two runs.
+
+## 10. Decision log
 
 Each record states the choice, the alternative, why, and what it costs. Records are added when a decision is made and are not rewritten later; a reversal gets a new record that points back.
 
@@ -492,3 +750,46 @@ Each record states the choice, the alternative, why, and what it costs. Records 
 - **Why later:** the cookie's attributes and CORS settings depend on the deployed origins (Vercel and Render), which are chosen in Phase 9.
 - **Decided by:** the owner, when approving Phase 7.
 
+### DR-046: Tracing with Micrometer Tracing and OpenTelemetry, exported to Jaeger only when turned on (Phase 8)
+- **Choice:** every service and the combined app use Micrometer Tracing with the OpenTelemetry bridge (`spring-boot-starter-opentelemetry`, in the Spring Boot BOM).
+  - *Propagation:* traces are always created and propagated with W3C `traceparent`, through the gateway, the services' HTTP clients and the incoming requests.
+  - *One trace ID everywhere:* it is in every log line, in `X-Trace-Id`, and in `traceId` in every error body, the gateway's own errors included. A request that arrives with a `traceparent` keeps its trace ID.
+  - *Export:* spans go to an OTLP endpoint (Jaeger) only when `TRACING_EXPORT_ENABLED=true`. The microservices start script turns it on and starts Jaeger. Combined mode and the tests leave it off.
+  - *Sampling:* 100% (`TRACING_SAMPLING_PROBABILITY`), a default chosen for a small app, not a measurement.
+- **Jaeger:** v2.23.0 from its official release, with checksums verified, installed under `~/.local` without root (`scripts/install-observability-tools.sh`). It runs all-in-one with in-memory storage and every listener on 127.0.0.1 (`scripts/observability/jaeger-local.yaml`).
+- **Alternatives:**
+  - (a) The OpenTelemetry Java agent. It instruments more automatically, but it is a separate agent outside the brief's list, and it bypasses Spring's observation API, which the metrics already use.
+  - (b) Zipkin. Jaeger is the brief's choice.
+  - (c) Export always on. Found in this phase: with no collector listening, the exporter's retries and full queues took CPU from the app under load and logged errors. Export is opt-in, and a test proves no exporter exists when it is off.
+- **Limit:** a trace ends at the outbox. An event is relayed later, from another thread, so its consumers start new traces. The event ID (in the envelope and in each consumer's `processed_events`) links their work to the change, not the trace ID. Carrying the trace context in the event envelope would join them; it is not done.
+- **Cost:** spans are kept in memory by Jaeger and lost when it stops. That is enough for a local demonstration. A deployment would point `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` at a hosted collector.
+- **Tested:**
+  - A `traceparent` is continued in `X-Trace-Id` and the error body.
+  - Each request without one gets its own ID.
+  - Log lines carry the request's trace ID.
+  - No exporter exists when export is off.
+  - The gateway sends the same trace on to the service, with its own span as the parent, and its own errors name that trace.
+  - On the microservices stack (Phase 8 log), Jaeger received spans from all six services. One order placement is one trace: the gateway, ordering-service, and catalog-service's stock reservation called by ordering.
+
+### DR-047: Metrics at `/actuator/prometheus`, behind a scrape token; no Prometheus or Grafana in the project (Phase 8, owner decision)
+- **Choice:** every service, the gateway and the combined app expose Micrometer metrics in Prometheus text format at `/actuator/prometheus`.
+  - *What is exposed:* HTTP server latency histograms (so percentiles can be computed across instances), HTTP client calls between services, JVM, process CPU, HikariCP and the RabbitMQ client. Every series is tagged with `application`. The app's own cache interface publishes no metrics.
+  - *Who can read it:* only a request carrying the scrape token, `Authorization: Bearer <METRICS_TOKEN>` (at least 32 characters). User tokens are not accepted. With no token configured, nothing can read the metrics.
+  - *Placement in the security chains:* in the services, the endpoint has its own security chain, ahead of the API chain. In the gateway, a filter checks the token and the JWT check skips this path. The gateway never routes `/actuator/**` to services.
+- **No Prometheus or Grafana:** the owner decided not to add either. How someone would scrape and graph the metrics is documented in "Observability" above.
+- **Alternatives:**
+  - (a) Leave the endpoint open, as many examples do. Metrics name endpoints and show traffic, so they are not public.
+  - (b) Push with OTLP metrics. That needs a collector, and Prometheus's pull model is what the brief names.
+  - (c) Reuse the internal service token. One leaked secret would then open both the internal APIs and the metrics; separate tokens can be rotated separately.
+- **Tested:** no token, a wrong token or a user's token gets 401; the scrape token gets the Prometheus text with request histograms tagged by application. This holds for the combined app and for the gateway. On the microservices stack, each service's endpoint was read with the token (Phase 8 log).
+
+### DR-048: JSON logs in Elastic Common Schema everywhere, with the trace ID (Phase 8)
+- **Choice:** every app writes one JSON object per line to the console, in Spring Boot's built-in structured logging (`logging.structured.format.console: ecs`).
+  - *Fields:* timestamp, level, logger, thread, service name and message.
+  - *Trace fields:* during a request, also the trace and span IDs, which Micrometer Tracing puts in the logging context.
+  - *Scope:* this is now the default in every profile, not only `prod`.
+- **Alternatives:**
+  - (a) A JSON encoder library such as logstash-logback-encoder. That is an extra dependency for what Boot does itself.
+  - (b) Plain text locally and JSON in production. Then local logs could not be searched with the same tools, and trace IDs would be easy to miss.
+- **Cost:** console logs are harder to read by eye; `jq` helps. The test and demo helpers that read emails from the log still work, because they search the raw text.
+- **Tested:** a warning logged inside a request is one JSON object with level, service name and that request's trace ID (`ObservabilityTest`).

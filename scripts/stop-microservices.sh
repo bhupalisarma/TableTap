@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stops the services started by scripts/start-microservices.sh (graceful first, then forced after 30 s).
+# Stops the services started by scripts/start-microservices.sh (graceful first, then forced after 30 s), and
+# Jaeger if that script started it.
 # PostgreSQL, RabbitMQ and Redis keep running; stop those with: sudo service <name> stop
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -29,4 +30,12 @@ for svc in "${SERVICES[@]}"; do
   fi
   rm -f "$pidfile"
 done
+if [[ -f logs/jaeger.pid ]]; then
+  pid=$(cat logs/jaeger.pid)
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    echo "Stopping Jaeger (pid $pid)"
+  fi
+  rm -f logs/jaeger.pid
+fi
 echo "Stopped $stopped service(s)."

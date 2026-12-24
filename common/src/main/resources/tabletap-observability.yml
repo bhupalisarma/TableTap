@@ -1,0 +1,44 @@
+# Observability shared by the combined app and every service (Phase 8; DR-046 to DR-048). Imported from each
+# app's own configuration (spring.config.import). The gateway, which does not use common, repeats these keys.
+# Every value can be changed from the environment.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus   # /actuator/prometheus needs the scrape token (METRICS_TOKEN, DR-047)
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # a chosen default for a small app, not a measurement
+    export:
+      otlp:
+        # Traces are always created and propagated (W3C traceparent), so logs and error responses carry trace
+        # IDs. They are sent to Jaeger only when TRACING_EXPORT_ENABLED=true (microservices mode's start script).
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  otlp:
+    metrics:
+      export:
+        enabled: false   # metrics are scraped from /actuator/prometheus, not pushed
+  logging:
+    export:
+      otlp:
+        enabled: false   # logs go to the console as JSON
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true   # latency histograms, so percentiles can be computed across instances
+
+logging:
+  structured:
+    format:
+      console: ecs   # one JSON object per line (Elastic Common Schema), with the trace and span IDs
+
+tabletap:
+  metrics:
+    token: ${METRICS_TOKEN:}   # >= 32 characters; unset means nothing can scrape /actuator/prometheus

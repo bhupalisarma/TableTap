@@ -4,6 +4,10 @@
 #   scripts/start-microservices.sh            build, then start
 #   scripts/start-microservices.sh --no-build start the last build
 # Needs PostgreSQL, RabbitMQ and Redis running (scripts/install-deps.sh) and .env.microservices.
+# Tracing: Jaeger (scripts/install-observability-tools.sh, no root needed) is started too if it is installed and
+# not already running (on 127.0.0.1 only, scripts/observability/jaeger-local.yaml), and the services send their
+# traces to it: UI at http://localhost:16686. Every service listens on 127.0.0.1 (SERVER_ADDRESS). Set
+# TRACING_EXPORT_ENABLED=false in .env.microservices to run without it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -40,6 +44,23 @@ if (( ${#missing[@]} )); then
 fi
 
 mkdir -p logs
+
+# Jaeger, for traces (DR-046): in memory, so traces last until it stops
+export TRACING_EXPORT_ENABLED="${TRACING_EXPORT_ENABLED:-true}"
+if [[ $TRACING_EXPORT_ENABLED == true ]]; then
+  JAEGER_BIN=$(command -v jaeger || echo "$HOME/.local/bin/jaeger")
+  if listening localhost 4318; then
+    echo "Jaeger (or another OTLP receiver) is already listening on 4318; traces go there"
+  elif [[ -x $JAEGER_BIN ]]; then
+    setsid "$JAEGER_BIN" --config "$ROOT/scripts/observability/jaeger-local.yaml" > logs/jaeger.log 2>&1 < /dev/null &
+    echo $! > logs/jaeger.pid
+    echo "Starting Jaeger (pid $!, log logs/jaeger.log): UI http://localhost:16686"
+  else
+    echo "Jaeger is not installed (scripts/install-observability-tools.sh): services start without sending traces"
+    TRACING_EXPORT_ENABLED=false
+  fi
+fi
+
 for svc in "${SERVICES[@]}"; do
   if [[ -f logs/$svc.pid ]] && kill -0 "$(cat "logs/$svc.pid")" 2>/dev/null; then
     echo "$svc is already running (pid $(cat "logs/$svc.pid")); run scripts/stop-microservices.sh first" >&2
@@ -58,6 +79,8 @@ for svc in identity catalog ordering realtime notification; do
   export "${upper}_DB_URL=${DB_URL_BASE}/tabletap_${svc}"
 done
 export MAVEN_OPTS="${MAVEN_OPTS:--Xmx128m}"
+# Every service listens on 127.0.0.1 only: services are reached through the gateway, and this is a local demo.
+export SERVER_ADDRESS="${SERVER_ADDRESS:-127.0.0.1}"
 export EMAIL_SENDER EMAIL_FROM
 
 for svc in "${SERVICES[@]}"; do
@@ -95,4 +118,6 @@ if (( ${#pending[@]} )); then
   exit 1
 fi
 echo "All services are up. Gateway: http://localhost:8080"
+[[ $TRACING_EXPORT_ENABLED == true ]] && echo "Traces: http://localhost:16686"
+echo "Metrics: http://localhost:<port>/actuator/prometheus with Authorization: Bearer \$METRICS_TOKEN (docs/DESIGN.md)"
 echo "Queues and dead-letter queues: sudo rabbitmqctl list_queues -p \"$RABBITMQ_VHOST\" name messages consumers"

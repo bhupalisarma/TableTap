@@ -23,8 +23,12 @@ import org.springframework.test.context.DynamicPropertySource;
  * is enforced in memory, and its 300 a minute are never reached here): routing, what is never routed, token checks, and a service being down.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=1", "tabletap.gateway.rate-limit.timeout=300ms"})
+        "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=1", "tabletap.gateway.rate-limit.timeout=300ms",
+        "tabletap.metrics.token=" + GatewayRoutingTest.SCRAPE_TOKEN})
 class GatewayRoutingTest {
+
+    static final String SCRAPE_TOKEN = "test-only-metrics-token-not-a-secret-00001";
+    private static final String TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
 
     @DynamicPropertySource
     static void services(DynamicPropertyRegistry registry) {
@@ -139,6 +143,34 @@ class GatewayRoutingTest {
     @Test
     void healthIsServedByTheGatewayItself() throws Exception {
         assertThat(send("/actuator/health/readiness", null, null).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void theRequestsTraceIsContinuedToTheServiceAndNamedInTheGatewaysOwnErrors() throws Exception {
+        String traceparent = "00-" + TRACE_ID + "-00f067aa0ba902b7-01";
+
+        send("/api/v1/orders", null, "traceparent", traceparent);
+        HttpResponse<String> notRouted = send("/api/v2/orders", null, "traceparent", traceparent);
+
+        // The service receives the same trace, with the gateway's span as the parent
+        assertThat(StubServices.RECEIVED).singleElement().satisfies(r -> assertThat(r.headers().entrySet().stream()
+                        .filter(h -> h.getKey().equalsIgnoreCase("traceparent")).flatMap(h -> h.getValue().stream()).toList())
+                .singleElement().satisfies(sent -> assertThat(sent).startsWith("00-" + TRACE_ID + "-")
+                        .doesNotContain("00f067aa0ba902b7")));
+        assertThat(notRouted.headers().firstValue("X-Trace-Id")).hasValue(TRACE_ID);
+        assertThat(notRouted.body()).contains("\"traceId\":\"" + TRACE_ID + "\"");
+    }
+
+    @Test
+    void theGatewaysMetricsNeedTheScrapeToken() throws Exception {
+        assertThat(send("/actuator/prometheus", null, null).statusCode()).isEqualTo(401);
+        assertThat(send("/actuator/prometheus", "not-the-scrape-token-but-long-enough-000000", null).statusCode())
+                .isEqualTo(401);
+
+        HttpResponse<String> metrics = send("/actuator/prometheus", SCRAPE_TOKEN, null);
+        assertThat(metrics.statusCode()).isEqualTo(200);
+        assertThat(metrics.body()).contains("application=\"gateway\"").contains("jvm_memory_used_bytes");
+        assertThat(StubServices.RECEIVED).isEmpty();
     }
 
     private HttpResponse<String> send(String path, String bearer, String header, String... value) throws Exception {

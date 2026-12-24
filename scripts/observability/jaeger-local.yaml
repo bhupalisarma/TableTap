@@ -1,0 +1,45 @@
+# Jaeger v2 for local microservices mode (scripts/start-microservices.sh): all-in-one with in-memory storage,
+# every listener on 127.0.0.1 only. The built-in default configuration listens on all interfaces.
+#   OTLP receiver: 127.0.0.1:4317 (gRPC), 127.0.0.1:4318 (HTTP, used by the services)
+#   UI and query API: http://127.0.0.1:16686
+service:
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  telemetry:
+    metrics:
+      level: none   # Jaeger's own metrics endpoint is not needed locally
+    logs:
+      level: info
+
+extensions:
+  jaeger_storage:
+    backends:
+      memstore:
+        memory:
+          max_traces: 100000
+  jaeger_query:
+    storage:
+      traces: memstore
+    http:
+      endpoint: 127.0.0.1:16686
+    grpc:
+      endpoint: 127.0.0.1:16685
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch: {}
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: memstore

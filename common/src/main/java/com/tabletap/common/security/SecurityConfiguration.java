@@ -51,6 +51,33 @@ public class SecurityConfiguration {
             "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**",
             "/error");
 
+    /** {@value MetricsScrape#PATH}: the Prometheus scrape token only (DR-047). */
+    @Bean
+    @Order(0)
+    SecurityFilterChain metricsScrapeSecurity(HttpSecurity http, MetricsScrape.Properties properties,
+            ApiErrorWriter errors) throws Exception {
+        http
+                .securityMatcher(MetricsScrape.PATH)
+                .csrf(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .anonymous(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(new MetricsScrape.TokenFilter(properties), AuthorizationFilter.class)
+                .authorizeHttpRequests(a -> a.anyRequest().hasRole(MetricsScrape.ROLE))
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint((req, res, ex) -> {
+                            res.setHeader("WWW-Authenticate", "Bearer");
+                            errors.write(res, HttpStatus.UNAUTHORIZED.value(), ErrorCodes.UNAUTHENTICATED,
+                                    "The metrics scrape token is required");
+                        })
+                        .accessDeniedHandler((req, res, ex) -> errors.write(res, HttpStatus.FORBIDDEN.value(),
+                                ErrorCodes.FORBIDDEN, "You are not allowed to do this")));
+        return http.build();
+    }
+
     /**
      * {@code /internal/**}: service-to-service calls with the shared service token only (see
      * {@link InternalApi}). Evaluated before the public chain, which never sees these paths.

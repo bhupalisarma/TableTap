@@ -58,15 +58,10 @@ Verified compatible on 2026-12-22. Libraries managed by the Spring Boot BOM use 
 | TypeScript | 7.1.2 | |
 | Vitest | 5.1.2 | |
 | Playwright | 1.66.1 | `@playwright/test`, Chromium only |
-
-### Chosen now, added in a later phase
-
-| Item | Version | Phase |
-|---|---|---|
-| Micrometer / Micrometer Tracing | 1.18.1 / 1.8.1 | 8 (Boot BOM) |
-| OpenTelemetry | 1.68.0 | 8 (Boot BOM) |
-
-Each version is checked again when its phase begins.
+| Micrometer / Micrometer Tracing | 1.18.1 / 1.8.1 | Boot BOM: `micrometer-registry-prometheus`; tracing through `spring-boot-starter-opentelemetry` (OpenTelemetry bridge) |
+| OpenTelemetry | 1.68.0 | Boot BOM; OTLP exporter over HTTP |
+| Jaeger | 2.23.0 | Local tool, not a dependency: official release, checksum verified, installed under `~/.local` by `scripts/install-observability-tools.sh` (no root) |
+| k6 | 2.4.0 | Local tool, installed the same way |
 
 ## Project layout
 
@@ -147,7 +142,12 @@ The app does not start unless a run-mode profile is active, and it says so in th
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | in `prod` | SMTP server of the email provider |
 | `EMAIL_SENDER` | no | `local` only: `console` (default) prints emails, including sign-in codes, to the log. Refused outside `local`/`test` |
 | `PORT` | no | HTTP port, default 8080 |
+| `SERVER_ADDRESS` | no | Address to listen on (Spring's `server.address`). Unset means all interfaces; use `127.0.0.1` on a development machine |
 | `DB_POOL_SIZE` | no | Connection pool size, default 10 |
+| `METRICS_TOKEN` | no | Token for `/actuator/prometheus` (`Authorization: Bearer <token>`), at least 32 characters. Unset: nothing can read the metrics |
+| `TRACING_EXPORT_ENABLED` | no | `true` sends traces over OTLP; default `false` (trace IDs are still in logs and responses) |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | no | Where traces go, default `http://localhost:4318/v1/traces` (Jaeger) |
+| `TRACING_SAMPLING_PROBABILITY` | no | Share of traces kept, default `1.0` |
 
 ## Run locally (microservices mode)
 
@@ -171,12 +171,20 @@ cp .env.microservices.example .env.microservices   # fill in every change-me
 sudo bash scripts/install-deps.sh                   # packages, database role and databases, RabbitMQ user
 ```
 
+**Optional, for traces and load tests** (no root; downloads the official releases and checks their checksums):
+
+```bash
+bash scripts/install-observability-tools.sh   # Jaeger and k6 into ~/.local/opt/tabletap, linked from ~/.local/bin
+```
+
 **Start and stop:**
 
 ```bash
-scripts/start-microservices.sh     # builds once, starts all six services with ./mvnw in the background
-scripts/stop-microservices.sh      # graceful stop (PostgreSQL, RabbitMQ and Redis keep running)
+scripts/start-microservices.sh     # builds once, starts Jaeger (if installed) and all six services in the background
+scripts/stop-microservices.sh      # graceful stop, Jaeger included (PostgreSQL, RabbitMQ and Redis keep running)
 ```
+
+Every service and Jaeger listen on 127.0.0.1 only (`SERVER_ADDRESS`, `scripts/observability/jaeger-local.yaml`). Traces: http://localhost:16686 (Jaeger keeps them in memory until it stops).
 
 Logs are in `logs/<service>.log`. In the `local` profile, emails (including diner sign-in codes) are printed to `logs/notification-service.log`. The start script checks that PostgreSQL, RabbitMQ and Redis are running and prints the command to start any that is not. Each consumer has a queue `tabletap.<consumer>` and a dead-letter queue `tabletap.<consumer>.dlq`; list them with `sudo rabbitmqctl list_queues -p <vhost> name messages consumers`. The management plugin is enabled (http://localhost:15672), but the application's RabbitMQ user is deliberately not given UI access; to use the UI, create a separate user with the `management` tag.
 
@@ -191,9 +199,28 @@ Logs are in `logs/<service>.log`. In the `local` profile, emails (including dine
 | `JWT_PRIVATE_KEY`, `OTP_HMAC_SECRET` | As in combined mode; generated per start in `local` (tokens then stop working when identity-service restarts) |
 | `FRONTEND_ORIGIN`, `FRONTEND_BASE_URL`, `EMAIL_SENDER`, `EMAIL_FROM` | As in combined mode |
 | `SERVICE_JAVA_OPTS` | JVM options per service (six run at once) |
+| `METRICS_TOKEN`, `TRACING_EXPORT_ENABLED`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `TRACING_SAMPLING_PROBABILITY` | Observability, as in combined mode. Tracing export is on by default here (`TRACING_EXPORT_ENABLED=true`) |
+| `SERVER_ADDRESS` | Address the services listen on, default `127.0.0.1` |
 | `<SERVICE>_DB_URL`, `<SERVICE>_SERVICE_PORT`, `CATALOG_SERVICE_URL`, `IDENTITY_JWKS_URL`, `*_SERVICE_URL` (gateway) | Optional overrides; the defaults match the table above |
 
 **Optional, with Docker:** `docker compose -f docker-compose.microservices.yml --env-file .env.microservices up --build` runs the same stack in containers (gateway on http://localhost:8080). It is not needed for anything above, and is checked in CI only with `docker compose config`.
+
+## Observability
+
+- **Logs:** one JSON object per line (Elastic Common Schema), with the request's trace ID.
+- **Traces:** W3C trace context through the gateway and the services. The trace ID is returned in `X-Trace-Id` and in every error's `traceId`. Traces are exported to Jaeger in microservices mode.
+- **Metrics:** Prometheus text format at `/actuator/prometheus` on every service, with `Authorization: Bearer $METRICS_TOKEN`. No Prometheus or Grafana is part of the project; how to scrape and graph them is in `docs/DESIGN.md`, section 8.
+
+## Load tests (k6)
+
+Against a local combined app only. `load/prepare.sh` refuses any host but localhost.
+
+```bash
+load/prepare.sh                     # new restaurant, dishes, tables and 8 signed-in diners -> logs/k6-fixture.json
+k6 run --address 127.0.0.1:6565 load/tabletap.js       # MENU_RATE, ORDER_RATE, DURATION as -e options
+```
+
+The thresholds in the script are targets. Measured results, with the machine they were measured on, are in `docs/DESIGN.md`, section 9.
 
 ## Demo data (local only)
 
