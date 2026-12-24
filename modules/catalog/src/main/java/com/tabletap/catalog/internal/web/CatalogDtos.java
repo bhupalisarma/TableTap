@@ -131,6 +131,40 @@ final class CatalogDtos {
         }
     }
 
+    /**
+     * The whole dish form in one request (DR-044). The details are as in {@link UpdateItemRequest}; available is
+     * the on/off switch; the stock is changed only with updateStock: true, and then null stops tracking it.
+     */
+    record SaveDishRequest(@NotNull UUID categoryId, @NotBlank @Size(max = MAX_NAME) String name,
+            @Size(max = MAX_DESCRIPTION) String description,
+            @NotNull @Min(1) @Max(MAX_PRICE_PAISE) Long pricePaise,
+            @Min(0) @Max(MAX_POSITION) Integer position,
+            Boolean veg,
+            Boolean clearVeg,
+            @NotNull Boolean available,
+            Boolean updateStock,
+            @Min(0) @Max(MAX_STOCK) Integer stock) {
+
+        MenuService.ItemInput input() {
+            return new MenuService.ItemInput(categoryId, name, description, pricePaise,
+                    position == null ? 0 : position, veg, Boolean.TRUE.equals(clearVeg));
+        }
+
+        MenuService.StockUpdate stockUpdate() {
+            return Boolean.TRUE.equals(updateStock) ? new MenuService.StockUpdate(true, stock) : MenuService.StockUpdate.KEEP;
+        }
+
+        @AssertTrue(message = "send either veg or clearVeg, not both")
+        boolean isVegChoiceValid() {
+            return veg == null || !Boolean.TRUE.equals(clearVeg);
+        }
+
+        @AssertTrue(message = "stock is applied only with updateStock: true")
+        boolean isStockChoiceValid() {
+            return stock == null || Boolean.TRUE.equals(updateStock);
+        }
+    }
+
     record AvailabilityRequest(@NotNull Boolean available) {
     }
 

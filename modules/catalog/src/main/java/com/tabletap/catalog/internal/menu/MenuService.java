@@ -29,15 +29,17 @@ public class MenuService {
     private final RestaurantService restaurants;
     private final MenuVersions menuVersions;
     private final AvailabilityChanges availability;
+    private final StockLevels stockLevels;
     private final Clock clock;
 
     MenuService(MenuCategoryRepository categories, MenuItemRepository items, RestaurantService restaurants,
-            MenuVersions menuVersions, AvailabilityChanges availability, Clock clock) {
+            MenuVersions menuVersions, AvailabilityChanges availability, StockLevels stockLevels, Clock clock) {
         this.categories = categories;
         this.items = items;
         this.restaurants = restaurants;
         this.menuVersions = menuVersions;
         this.availability = availability;
+        this.stockLevels = stockLevels;
         this.clock = clock;
     }
 
@@ -140,6 +142,53 @@ public class MenuService {
             item.setVeg(input.veg(), clock.instant());
         }
         saveItem(item);
+        menuVersions.increment(restaurantId);
+        return item;
+    }
+
+    /**
+     * What the owner's dish form saves: the details, the on/off switch and, when the owner changed it, the stock
+     * level ({@code null} stops tracking it).
+     *
+     * @param updateStock false leaves the stock as it is, so portions reserved while the form was open are kept
+     */
+    public record StockUpdate(boolean updateStock, Integer stock) {
+
+        public static final StockUpdate KEEP = new StockUpdate(false, null);
+    }
+
+    /**
+     * Saves a whole dish in one transaction (DR-044): details, type, availability and stock are all saved, or
+     * none is. One {@code ItemAvailabilityChanged} is recorded if, and only if, the dish's orderability differs
+     * between the start and the end of the change: MANUAL when the owner flipped the switch, otherwise
+     * SOLD_OUT or RESTOCKED from the stock.
+     */
+    @Transactional
+    public MenuItem saveDish(RestaurantId restaurantId, UUID itemId, ItemInput input, boolean available,
+            StockUpdate stock) {
+        MenuItem item = lockItem(restaurantId, itemId);
+        findCategory(restaurantId, input.categoryId());
+        MenuItem.Details details = input.details();
+        if (items.nameTaken(restaurantId.value(), details.name(), itemId)) {
+            throw CatalogErrors.itemNameTaken();
+        }
+        boolean orderableBefore = item.orderable();
+        boolean switchedBefore = item.available();
+        item.apply(input.categoryId(), details, clock.instant());
+        if (input.clearVeg()) {
+            item.setVeg(null, clock.instant());
+        } else if (input.veg() != null) {
+            item.setVeg(input.veg(), clock.instant());
+        }
+        item.setAvailable(available, clock.instant());
+        saveItem(item); // flushed before the stock is written with SQL and the entity refreshed
+        if (stock.updateStock()) {
+            stockLevels.writeStock(restaurantId, item, stock.stock());
+        }
+        boolean orderableAfter = item.orderable();
+        Reason reason = switchedBefore != available ? Reason.MANUAL
+                : orderableAfter ? Reason.RESTOCKED : Reason.SOLD_OUT;
+        availability.record(restaurantId, item.id(), item.name(), orderableBefore, orderableAfter, reason);
         menuVersions.increment(restaurantId);
         return item;
     }

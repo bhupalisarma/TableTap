@@ -28,7 +28,7 @@ class RabbitUnavailableTest {
         try {
             RabbitEventBus bus = new RabbitEventBus(new RabbitTemplate(factory), JsonMapper.builder().build(),
                     new MicroservicesProperties.Events("tabletap.events", 4, Duration.ofMillis(500), 2.0,
-                            Duration.ofSeconds(10), 2, Duration.ofSeconds(1)));
+                            Duration.ofSeconds(10), 2, Duration.ofSeconds(1)), () -> { });
             var event = EventEnvelope.of(RestaurantId.of(UUID.randomUUID()),
                     new RestaurantRegistered("Spice Route", UUID.randomUUID()), Clock.systemUTC());
 

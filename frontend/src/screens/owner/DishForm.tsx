@@ -4,16 +4,15 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Quiet } from "../../components/Quiet";
 import { api } from "../../lib/api";
 import { messageFor } from "../../lib/errors";
-import { parseRupees, parseStock, rupeesText } from "../../lib/owner";
+import { dishSaveBody, parseRupees, parseStock, rupeesText } from "../../lib/owner";
 import type { ItemView } from "../../lib/types";
 import { useOwnerMenu } from "./menuData";
 
 type Type = "veg" | "non-veg" | "none";
 
 /**
- * owner/03-add-or-edit-dish.html: "Edit dish", and "Add dish" (the same form, empty). Details, availability and
- * stock have separate endpoints, so saving an edit sends up to three requests; each one either applies or fails
- * with its own message.
+ * owner/03-add-or-edit-dish.html: "Edit dish", and "Add dish" (the same form, empty). An edit is saved in one
+ * request (PUT /api/v1/menu/items/{id}/full, DR-044): details, availability and stock are all saved, or none is.
  */
 export function DishForm() {
   const { itemId } = useParams();
@@ -88,17 +87,8 @@ export function DishForm() {
           body: { ...details, available, ...(stockValue !== null ? { stock: stockValue } : {}), ...(veg !== null ? { veg } : {}) } });
       } else {
         const item = existing.data!;
-        // "Not stated" clears the type (clearVeg, DR-039); veg and clearVeg are never sent together.
-        await api<ItemView>(`/api/v1/menu/items/${item.id}`, { method: "PUT",
-          body: { ...details, position: item.position, ...(veg !== null ? { veg } : item.veg !== null ? { clearVeg: true } : {}) } });
-        if (available !== item.available) {
-          await api(`/api/v1/menu/items/${item.id}/availability`, { method: "PUT", body: { available } });
-        }
-        if (stockValue === null && item.stock !== null) {
-          await api(`/api/v1/menu/items/${item.id}/stock`, { method: "DELETE" });
-        } else if (stockValue !== null && stockValue !== item.stock) {
-          await api(`/api/v1/menu/items/${item.id}/stock`, { method: "PUT", body: { stock: stockValue } });
-        }
+        await api<ItemView>(`/api/v1/menu/items/${item.id}/full`, { method: "PUT",
+          body: dishSaveBody(item, details, veg, available, stockValue) });
       }
       await queryClient.invalidateQueries({ queryKey: ["owner", "menu"] });
       navigate("/owner/menu");

@@ -34,7 +34,7 @@ Rules for using it:
 | Primary button | `#2B201A` fill, `#FBF7F1` text |
 
 ### Dark colours
-Used by the kitchen display (dark by default, with a light-mode switch) and the diner menu's dark version (diners can switch).
+Used by the kitchen display (dark by default, with a light-mode switch) and the diner menu's dark version. The diner menu follows the phone's setting (`prefers-color-scheme`); there is no switch on the diner screens (DR-043).
 
 | Use | Colour |
 |---|---|
@@ -125,6 +125,7 @@ Used by the kitchen display (dark by default, with a light-mode switch) and the 
 
 ### Menu
 - **(6.8)** Editing a dish can set its type back to "Not stated" (cleared). Use the way the code defines for clearing.
+- **Saving the dish form (Phase 8):** `PUT /api/v1/menu/items/{id}/full` saves the details, the type, the availability switch and the stock in one request and one transaction, all or nothing (DR-044). Send `clearVeg: true` for "Not stated" on a typed dish, never with `veg`. Send `updateStock: true` with `stock` only when the owner changed the stock field (`stock: null` stops tracking), so portions reserved while the form was open are kept. A new dish is still `POST /api/v1/menu/items`.
 - `veg` is optional. When it's empty, show no label: don't default to Veg.
 - Sold-out dishes stay visible, greyed and struck through, and can't be added.
 - Only availability changes are pushed live (menu topic, `ItemAvailabilityChanged`). Price, name, description and new dishes show the next time the menu loads.

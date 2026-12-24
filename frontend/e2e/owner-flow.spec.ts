@@ -36,6 +36,17 @@ test("owner signs up, imports a menu after fixing it, adds a table and invites s
   await page.getByRole("link", { name: "Go to menu" }).click();
   await expect(page.getByText("Thali")).toBeVisible();
 
+  // Edit a dish: details, stock and the switch are saved in one request (DR-044).
+  await page.getByRole("link", { name: "Edit Thali" }).click();
+  await page.getByLabel("Price (₹)").fill("260");
+  await page.getByLabel(/^Stock/).fill("5");
+  const saved = page.waitForResponse((r) => /\/api\/v1\/menu\/items\/[^/]+\/full$/.test(r.url()) && r.request().method() === "PUT");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  expect((await saved).status()).toBe(200);
+  const thali = page.getByRole("row").filter({ hasText: "Thali" });
+  await expect(thali).toContainText("₹260");
+  await expect(thali).toContainText("5 left");
+
   // A table, with its QR code from the backend.
   await page.getByRole("link", { name: "Tables and QR codes" }).click();
   await page.getByRole("button", { name: "Add table" }).click();

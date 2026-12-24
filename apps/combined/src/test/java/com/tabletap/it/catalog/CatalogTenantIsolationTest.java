@@ -63,6 +63,8 @@ class CatalogTenantIsolationTest extends ApiTestBase {
         assertThat(api.get(item, a).status()).isEqualTo(404);
         assertThat(api.put(item, Map.of("categoryId", categoryB.toString(), "name", "X", "pricePaise", 1), a).status())
                 .isEqualTo(404);
+        assertThat(api.put(item + "/full", Map.of("categoryId", categoryB.toString(), "name", "X", "pricePaise", 1,
+                "available", false, "updateStock", true, "stock", 0), a).status()).isEqualTo(404);
         assertThat(api.put(item + "/availability", Map.of("available", false), a).status()).isEqualTo(404);
         assertThat(api.put(item + "/stock", Map.of("stock", 0), a).status()).isEqualTo(404);
         assertThat(api.post(item + "/stock/adjust", Map.of("delta", -5), a).status()).isEqualTo(404);

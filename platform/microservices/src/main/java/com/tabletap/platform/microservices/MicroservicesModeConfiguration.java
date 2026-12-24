@@ -1,13 +1,18 @@
 package com.tabletap.platform.microservices;
 
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.Declarables;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -15,6 +20,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 import com.tabletap.common.cache.CacheStore;
 import com.tabletap.common.events.EventHandler;
+import com.tabletap.common.events.EventSubscriptions;
 import com.tabletap.common.ratelimit.RateLimiter;
 import com.tabletap.common.realtime.LocalRealtimeDelivery;
 import com.tabletap.platform.inmemory.InMemoryRateLimiter;
@@ -32,17 +38,41 @@ public class MicroservicesModeConfiguration {
 
     @Bean
     RabbitEventBus eventPublisher(ConnectionFactory connectionFactory, JsonMapper jsonMapper,
-            MicroservicesProperties properties) {
+            MicroservicesProperties properties, AmqpAdmin amqpAdmin) {
         if (!(connectionFactory instanceof CachingConnectionFactory caching) || !caching.isSimplePublisherConfirms()) {
             throw new IllegalStateException("The event bus needs publisher confirms: "
                     + "set spring.rabbitmq.publisher-confirm-type=simple");
         }
-        return new RabbitEventBus(new RabbitTemplate(connectionFactory), jsonMapper, properties.events());
+        Runnable redeclare = amqpAdmin instanceof RabbitAdmin admin ? admin::initialize : () -> { };
+        return new RabbitEventBus(new RabbitTemplate(connectionFactory), jsonMapper, properties.events(), redeclare);
     }
 
     @Bean
     Declarables eventTopology(ObjectProvider<EventHandler<?>> handlers, MicroservicesProperties properties) {
-        return RabbitTopology.declarables(handlers.orderedStream().toList(), properties.events().exchange());
+        // Every consumer in the system, not only this service's, so no event waits for its consumer's service
+        // to start before it has a queue (DR-036). This service's own consumers must be on that list.
+        EventSubscriptions.requireListed(handlers.orderedStream().toList());
+        return RabbitTopology.declarables(EventSubscriptions.ALL, properties.events().exchange());
+    }
+
+    /**
+     * Declares the topology as soon as the service has started, so it exists even in a service that has not
+     * published or consumed anything yet. Without a broker it logs and waits: the RabbitAdmin declares it again
+     * whenever a connection opens, which is always before the first publish.
+     */
+    @Bean
+    ApplicationListener<ApplicationReadyEvent> declareEventTopologyAtStartup(AmqpAdmin amqpAdmin) {
+        return ready -> {
+            if (amqpAdmin instanceof RabbitAdmin admin) {
+                try {
+                    admin.initialize();
+                } catch (RuntimeException e) {
+                    LoggerFactory.getLogger(MicroservicesModeConfiguration.class)
+                            .warn("RabbitMQ unavailable at startup; the event topology is declared when it is back: {}",
+                                    e.toString());
+                }
+            }
+        };
     }
 
     @Bean

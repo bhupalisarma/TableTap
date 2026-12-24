@@ -63,3 +63,32 @@ export function importDoneLine(summary: ImportSummary): string {
 }
 
 export { plural };
+
+/** The dish's stored state that a save compares against. */
+export interface SavedDish {
+  position: number;
+  veg: boolean | null;
+  stock: number | null;
+}
+
+/**
+ * The body of PUT /api/v1/menu/items/{id}/full (DR-044): the whole form in one request.
+ * - "Not stated" on a typed dish sends clearVeg (DR-039); veg and clearVeg are never sent together.
+ * - The stock is sent (updateStock) only when the owner changed it, so portions reserved while the form was open
+ *   are kept; an emptied field stops tracking it (stock null).
+ */
+export function dishSaveBody(saved: SavedDish,
+  details: { categoryId: string; name: string; description: string | null; pricePaise: number },
+  veg: boolean | null, available: boolean, stock: number | null): Record<string, unknown> {
+  const body: Record<string, unknown> = { ...details, position: saved.position, available };
+  if (veg !== null) {
+    body.veg = veg;
+  } else if (saved.veg !== null) {
+    body.clearVeg = true;
+  }
+  if (stock !== saved.stock) {
+    body.updateStock = true;
+    body.stock = stock;
+  }
+  return body;
+}

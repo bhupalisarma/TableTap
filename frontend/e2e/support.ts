@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Browser, type Page } from "@playwright/test";
+import { devices, expect, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
 declare const process: { env: Record<string, string | undefined> };
@@ -61,4 +61,39 @@ export async function acceptInvite(browser: Browser, email: string, name: string
   await page.getByLabel("Choose a password").fill(`e2e-${runId}-${Math.random().toString(36).slice(2)}`);
   await page.getByRole("button", { name: button }).click();
   return page;
+}
+
+/** A diner on a phone who scans the table's QR code and signs in with the emailed code; returns their page. */
+export async function signInDiner(browser: Browser, tableToken: string, email: string): Promise<Page> {
+  const page = await (await browser.newContext({ ...devices["iPhone 13"], timezoneId: "Asia/Kolkata" })).newPage();
+  await page.goto(`/t/${tableToken}`);
+  await page.getByLabel("Your email").fill(email);
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  const code = await codeFor(email);
+  for (let i = 0; i < 6; i++) {
+    await page.getByLabel(`Digit ${i + 1}`).fill(code[i]);
+  }
+  await page.getByRole("button", { name: "Verify and see menu" }).click();
+  await expect(page).toHaveURL(/\/menu$/);
+  return page;
+}
+
+/** A new table in the demo restaurant, so a flow never meets another run's open session. */
+export async function newDemoTable(request: APIRequestContext, owner: string, name: string) {
+  return api<{ label: string; qrToken: string }>(request, owner, "POST", "/api/v1/tables", { label: `${name} ${runId}` });
+}
+
+/** The amounts in the per-person totals under a split-by-items bill, by label ("Diner 1 (you)" and so on). */
+export async function byItemsTotals(page: Page): Promise<Record<string, string>> {
+  return page.locator(".diner-bottom").evaluate((bottom) => {
+    const totals: Record<string, string> = {};
+    bottom.querySelectorAll(":scope > div > div").forEach((cell) => {
+      const [label, amount] = Array.from(cell.querySelectorAll("p")).map((p) => p.textContent ?? "");
+      if (label) {
+        totals[label] = amount;
+      }
+    });
+    return totals;
+  });
 }

@@ -30,6 +30,7 @@ import com.tabletap.catalog.internal.web.CatalogDtos.CategoryView;
 import com.tabletap.catalog.internal.web.CatalogDtos.CreateItemRequest;
 import com.tabletap.catalog.internal.web.CatalogDtos.ItemView;
 import com.tabletap.catalog.internal.web.CatalogDtos.StockAdjustmentRequest;
+import com.tabletap.catalog.internal.web.CatalogDtos.SaveDishRequest;
 import com.tabletap.catalog.internal.web.CatalogDtos.StockRequest;
 import com.tabletap.catalog.internal.web.CatalogDtos.UpdateItemRequest;
 import com.tabletap.common.security.CurrentUser;
@@ -128,6 +129,14 @@ class MenuController {
     @PreAuthorize("hasRole('OWNER')")
     ItemView updateItem(@PathVariable UUID itemId, @Valid @RequestBody UpdateItemRequest request) {
         return ItemView.of(menu.updateItem(restaurant(), itemId, request.input()));
+    }
+
+    @Operation(summary = "Save a dish: details, availability and stock together, in one transaction (all or nothing)")
+    @PutMapping("/items/{itemId}/full")
+    @PreAuthorize("hasRole('OWNER')")
+    ItemView saveDish(@PathVariable UUID itemId, @Valid @RequestBody SaveDishRequest request) {
+        return ItemView.of(menu.saveDish(restaurant(), itemId, request.input(), request.available(),
+                request.stockUpdate()));
     }
 
     /** The kitchen may do this too (sold out / back on); it is the only menu change the kitchen can make. */

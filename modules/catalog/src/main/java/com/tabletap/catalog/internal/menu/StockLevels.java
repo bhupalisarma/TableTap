@@ -68,6 +68,16 @@ public class StockLevels {
         return afterStockChange(restaurantId, item, before);
     }
 
+    /**
+     * Writes the stock level of an item the caller has already locked and flushed, without recording an
+     * availability change: the caller compares availability before and after its whole change (DR-044).
+     */
+    void writeStock(RestaurantId restaurantId, MenuItem item, Integer stock) {
+        jdbc.update("update catalog.menu_items set stock = ?, updated_at = ? where id = ? and restaurant_id = ?",
+                stock, Timestamp.from(clock.instant()), item.id(), restaurantId.value());
+        entityManager.refresh(item); // stock was changed with SQL; the entity maps it read-only
+    }
+
     private MenuItem afterStockChange(RestaurantId restaurantId, MenuItem item, boolean before) {
         entityManager.refresh(item); // stock was changed with SQL; the entity maps it read-only
         boolean after = item.orderable();

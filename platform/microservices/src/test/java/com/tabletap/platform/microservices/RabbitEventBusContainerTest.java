@@ -73,7 +73,7 @@ class RabbitEventBusContainerTest {
     void connect() {
         connectionFactory = TestBrokers.rabbitConnectionFactory();
         admin = new RabbitAdmin(connectionFactory);
-        bus = new RabbitEventBus(new RabbitTemplate(connectionFactory), json, settings);
+        bus = new RabbitEventBus(new RabbitTemplate(connectionFactory), json, settings, () -> { });
     }
 
     @AfterEach
@@ -91,7 +91,7 @@ class RabbitEventBusContainerTest {
     }
 
     private void start(Recording... handlers) {
-        RabbitTopology.declareNow(admin, RabbitTopology.declarables(List.of(handlers), settings.exchange()));
+        RabbitTopology.declareNow(admin, RabbitTopology.declarablesFor(List.of(handlers), settings.exchange()));
         consumers = new RabbitEventConsumers(() -> List.of(handlers), connectionFactory, json, settings);
         consumers.start();
     }

@@ -1,6 +1,30 @@
 # Phase log
 
-## Phase 7: Frontend (waiting for review)
+## Phase 8: Observability, load testing, and four owner items (in progress)
+
+Requested by the owner when approving Phase 7. Run unattended. The owner asked for 8.1 to 8.3 to be committed on their own before the rest.
+
+### 8.1 Lost events in microservices mode (DR-036)
+- Every service now declares the whole event topology at startup: every consumer's queue, dead-letter queue and binding, from one shared list (`EventSubscriptions.ALL` in `common`). A service whose own consumer is not listed refuses to start, and a test checks that the list equals the combined app's consumers.
+- Events are published as mandatory. A message no queue receives comes back, the bus declares the topology again, and the event stays in the outbox (without spending attempts) and is tried again in order, instead of being dropped by the broker.
+- Tests, against RabbitMQ and Redis installed in WSL: 4 new broker tests (published before the consumer's service started; unroutable reported; kept in a real outbox through more runs than the attempt limit, then delivered; self-redeclare) and 3 new topology tests. All 24 tests in `platform/microservices` pass, container-tagged ones included. New combined-app test: the app's consumers equal the list.
+
+### 8.2 Save a dish in one request (DR-044)
+- `PUT /api/v1/menu/items/{id}/full`: details, type, availability and stock in one transaction. One `ItemAvailabilityChanged` only when orderability changes. `clearVeg` works as before. The existing endpoints are unchanged.
+- The owner's dish form uses it (one request instead of up to three), through a small tested function (`dishSaveBody`).
+- Tests: 6 new (all fields saved, stock kept unless changed, type cleared, failure part-way saves nothing, events only on change, tenant isolation and roles); the catalog tenant-isolation test covers the new endpoint; 3 new frontend unit tests (48 in all).
+
+### 8.3 Missing Playwright flows
+- Split by items: two diners at one table, one shares an espresso with the other; both screens show the new shares, and the other diner's screen updates live without a reload.
+- Call waiter: the diner calls, the call appears on the waiter's screen, the waiter acknowledges it, the diner sees "A waiter is coming to your table."
+- The owner flow now also edits a dish through the new endpoint.
+- These three flows pass against the combined app with the Café Aroma demo data.
+
+### Decisions recorded from the Phase 7 review
+- The diner menu's dark mode follows the phone's setting (DR-043); UI-SPEC updated.
+- The refresh token moves to an httpOnly cookie in Phase 9; DR-041 is unchanged (DR-045).
+
+## Phase 7: Frontend (approved 2026-12-24)
 
 Requested by the owner with the UI design in `docs/ui/` (screens and `UI-SPEC.md`), to be built from 7a to 7e unattended. The backend is not changed in this phase. Anything that needs the owner's decision is left as a visible "Needs decision" placeholder with a TODO naming the issue, and listed here.
 
