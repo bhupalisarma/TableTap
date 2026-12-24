@@ -3,6 +3,12 @@
 # GitHub Actions builds it too and starts it with 512 MB of memory as a check (.github/workflows/ci.yml).
 
 FROM eclipse-temurin:21-jdk AS build
+# The Maven wrapper needs unzip: without it, mvnw silently downloads Maven's .tar.gz instead of the .zip, and
+# the .zip's distributionSha256Sum (.mvn/wrapper/maven-wrapper.properties) then fails the checksum check.
+# Build stage only; the runtime image below does not get it.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends unzip \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 RUN ./mvnw -B -ntp -q -DskipTests -pl apps/combined -am package \
